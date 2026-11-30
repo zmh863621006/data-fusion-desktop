@@ -36,6 +36,41 @@ async function connectedPlugin(fetcher: (url: string, init: RequestInit) => Prom
   return { plugin, observer };
 }
 
+it('accepts a slow daily personnel list without retrying a healthy request', async () => {
+  vi.useFakeTimers();
+  const cancel = new AbortController();
+  let pending: Promise<unknown> | undefined;
+  try {
+    const fetcher = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((resolve, reject) => {
+      const timer = setTimeout(() => resolve(page([])), 23_000);
+      init.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(new Error('aborted')); }, { once: true });
+    }));
+    const { plugin } = await connectedPlugin(fetcher);
+    let completed: unknown;
+    pending = plugin.matters.find(m => m.id === PERSONNEL_ASSESSMENT.id)!
+      .query({ ...context, signal: cancel.signal }).then(result => { completed = result; }, () => {});
+    await vi.advanceTimersByTimeAsync(23_000);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(completed).toMatchObject({ rows: [], total: 0 });
+  } finally { cancel.abort(); await pending; vi.useRealTimers(); }
+});
+
+it('stops after two timed-out personnel requests instead of retrying indefinitely', async () => {
+  vi.useFakeTimers();
+  try {
+    const fetcher = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    }));
+    const { plugin } = await connectedPlugin(fetcher);
+    const result = plugin.matters.find(m => m.id === PERSONNEL_ASSESSMENT.id)!.query(context).catch(error => error);
+    await vi.advanceTimersByTimeAsync(120_600);
+    expect(await result).toMatchObject({ code: 'REMOTE_TIMEOUT' });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
+
 it('maps all equipment including a second linked page and exports the source-specific document numbers', async () => {
   const requests: Array<{ path: string; params: unknown }> = [];
   const items = Array.from({ length: 11 }, (_, i) => ({ id: `EQ-${i}`, certCode: `登记证-${i}`, equKindValue: '电梯', saPerson: '测试法人' }));
