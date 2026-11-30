@@ -67,7 +67,9 @@ export class SpecialEquipmentClient {
 
   constructor(options: EquipmentClientOptions = {}) {
     this.fetcher = options.fetcher ?? ((url, init) => session.fromPartition(EQUIPMENT_PARTITION).fetch(url, init));
-    this.gate = new RequestGate({ timeoutMs: 20_000, maxAttempts: 2, retryDelayMs: 600, minimumIntervalMs: options.minimumIntervalMs ?? 250 });
+    // The personnel list can take over 20 seconds even for a single day's data.
+    // Keep bounded retries; session verification still has its caller's shorter deadline.
+    this.gate = new RequestGate({ timeoutMs: 60_000, maxAttempts: 2, retryDelayMs: 600, minimumIntervalMs: options.minimumIntervalMs ?? 250 });
   }
 
   apiCredentials() {
