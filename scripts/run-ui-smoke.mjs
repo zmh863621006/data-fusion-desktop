@@ -18,7 +18,7 @@ try {
   const environment = { ...process.env, DATA_FUSION_UI_TEST_PROFILE: profile };
   delete environment.ELECTRON_RUN_AS_NODE;
   const runtime = process.argv.includes('--legacy') ? resolve('.tmp/win7-runtime/22.3.27/x64/electron.exe') : require('electron');
-  const child = spawn(runtime, [resolve(target)], { cwd: process.cwd(), windowsHide: true, stdio: ['ignore', 'inherit', 'inherit'], env: environment });
+  const child = spawn(runtime, [resolve(target),`--user-data-dir=${profile}`], { cwd: process.cwd(), windowsHide: true, stdio: ['ignore', 'inherit', 'inherit'], env: environment });
   const timeout = setTimeout(() => { console.error('UI test timed out'); child.kill(); }, 180_000);
   try { exitCode = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', code => resolve(code ?? 1)); }); }
   finally { clearTimeout(timeout); }

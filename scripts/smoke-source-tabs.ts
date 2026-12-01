@@ -1,8 +1,6 @@
 import { app, BrowserWindow, ipcMain, webContents } from 'electron';
 import { createServer } from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import { LoginTabController } from '../src/main/login-tab';
 import { SessionRecoveryService } from '../src/main/session-recovery';
@@ -10,6 +8,14 @@ import { AppError } from '../src/core/errors/app-error';
 import type { BusinessSystemPlugin } from '../src/core/plugins/types';
 import { marketAccessPlugin } from '../src/plugins/market-access';
 import { PUBLICATION_PLATFORMS } from '../src/core/publication/platforms';
+import { installConsolePipeProtection } from '../src/main/console-pipes';
+
+installConsolePipeProtection({onBrokenPipe:()=>app.exit(1)});
+const testProfile=process.env.DATA_FUSION_UI_TEST_PROFILE;
+if(!testProfile){
+  console.error('Run this test through: node scripts/run-ui-smoke.mjs source-tabs [--legacy]');
+  app.exit(1);
+}
 
 // Local fixtures only: no business API, production credentials, or app user-data access.
 const ids = ['government-info', 'market-access', 'transport-practitioner', 'oversize-transport', 'online-car-permit'];
@@ -45,7 +51,8 @@ const dom = (expression: string) => main!.webContents.executeJavaScript(expressi
 const click = (selector: string) => dom(`document.querySelector(${JSON.stringify(selector)})?.click()`);
 
 async function run() {
-  directory = await mkdtemp(join(tmpdir(), 'fusion-source-tabs-smoke-'));
+  // The launcher owns this profile and removes it only after Electron has exited.
+  directory = resolve(testProfile!);
   app.setPath('userData', directory);
   await app.whenReady();
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -243,9 +250,5 @@ async function run() {
 void run().then(() => finish(0)).catch(error => { console.error(error); return finish(1); });
 async function finish(code: number) {
   controller.close(); main?.destroy(); server.close(); ssoServer.close();
-  // Delete only this test's unique temporary profile, never the real application profile.
-  if (directory && dirname(resolve(directory)) === resolve(tmpdir()) && directory.startsWith(join(tmpdir(), 'fusion-source-tabs-smoke-'))) {
-    await rm(directory, { recursive: true, force: true }).catch(() => {});
-  }
   app.exit(code);
 }

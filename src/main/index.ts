@@ -19,7 +19,9 @@ import { installMainWindowF12 } from './devtools';
 import { RendererStartupGuard } from './renderer-startup';
 import { installBrowserUserAgentPolicy } from './browser-user-agent';
 import { applyPendingLocalRestore } from './local-maintenance';
+import { installConsolePipeProtection } from './console-pipes';
 
+installConsolePipeProtection();
 installBrowserUserAgentPolicy();
 configureLinuxSecretStorage(app.commandLine);
 
