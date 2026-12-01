@@ -15,6 +15,13 @@ export const EQUIPMENT_LOGIN_URL = EQUIPMENT_SSO_ORIGIN + '/zwrz/login?' + new U
   redirect_uri: EQUIPMENT_HOME_URL + 'api/oauth/gov/new/code', pvfm_flag: 'true',
 });
 export const EQUIPMENT_PARTITION = 'persist:guangdong-special-equipment';
+export function equipmentLoginPage(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.origin === EQUIPMENT_SSO_ORIGIN && (url.pathname === '/zwrz' || url.pathname.startsWith('/zwrz/'))
+      || url.origin === EQUIPMENT_ORIGIN && url.pathname.startsWith(PORTAL_PATH + 'api/oauth/');
+  } catch { return false; }
+}
 
 export const DEFAULT_EQUIPMENT_CITY = '441300';
 export const EQUIPMENT_CITIES = [

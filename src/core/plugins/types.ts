@@ -26,6 +26,12 @@ export interface BusinessSystemPlugin {
     credentialFields?: { account: string; password: string };
     /** Opt in when returning to the configured portal login path confirms sign-out. */
     onLoginPageChange?: (visible: boolean) => void;
+    /** Legacy SSO entry and callback routes can differ from the business entry URL. */
+    authentication?: {
+      isLoginPage(url: string): boolean;
+      setLoading(loading: boolean): void;
+      errorMessage(url: string, bodyText: string): string | undefined;
+    };
     onNavigate?: (url: string) => void;
     /** Stop source-only initialization when its tab closes or the app shuts down. */
     cancelBackgroundWork?: () => void | Promise<void>;

@@ -1,7 +1,8 @@
 import { session } from 'electron';
 import { AppError } from '../../core/errors/app-error';
 import { RequestGate } from '../../core/network/request-policy';
-import { FOOD_DRUG_HOME, FOOD_DRUG_ORIGIN, FOOD_DRUG_PARTITION, FOOD_DRUG_SSO_PATH, type FoodDrugLicense } from './catalog';
+import { FOOD_DRUG_HOME, FOOD_DRUG_ORIGIN, FOOD_DRUG_PARTITION, foodDrugLoginPage, type FoodDrugLicense } from './catalog';
+import { foodDrugLoginError } from '../source-login-errors';
 
 export type FoodDrugRow = Record<string, unknown>;
 export interface FoodDrugClientOptions {
@@ -26,7 +27,7 @@ const expired = () => new AppError('SESSION_EXPIRED', '食药监会话已失效�
 
 function isLoginPath(url: string): boolean {
   if (!url) return false;
-  try { return new URL(url, FOOD_DRUG_ORIGIN).pathname.replace(/\/$/, '') === FOOD_DRUG_SSO_PATH; }
+  try { return foodDrugLoginPage(new URL(url, FOOD_DRUG_ORIGIN).href); }
   catch { return false; }
 }
 
@@ -120,6 +121,8 @@ export class FoodDrugClient {
       if (!response.ok) throw foodDrugFailure('食药监接口返回异常状态，请在原系统核对');
       const charset = /\bcharset\s*=\s*["']?(gb2312|gbk|gb18030)\b/i.exec(response.headers.get('content-type') ?? '');
       const content = charset ? new TextDecoder('gb18030').decode(await response.arrayBuffer()) : await response.text();
+      const authenticationError = foodDrugLoginError(url, content);
+      if (authenticationError) throw new AppError('SESSION_EXPIRED', authenticationError);
       if (/^\s*</.test(content) && /\bname\s*=\s*["']execution["']/i.test(content)
         && /\bname\s*=\s*["']_eventId["']/i.test(content)) throw expired();
       return content;

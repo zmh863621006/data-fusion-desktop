@@ -6,6 +6,7 @@ import type { SessionState } from '../core/session/types';
 import { IPC_CHANNELS } from '../core/ipc/channels';
 import { approvedSourceEndpointCertificate } from './source-endpoint-certificate';
 import { installF12DevTools, openDetachedDevTools } from './devtools';
+import { sourceWindowLoadOptions } from './source-window-navigation';
 
 const BROWSER_CHROME_HEIGHT = 104;
 function hashRoute(url: URL): string { return url.hash.split('?')[0].replace(/\/$/, ''); }
@@ -16,7 +17,8 @@ function modernSourceViews(): boolean {
 }
 export type SourcePage = Pick<BusinessSystemPlugin, 'id' | 'name' | 'loginPage'> & Partial<Pick<BusinessSystemPlugin, 'getSessionState'>>;
 type Tab = { view: WebContentsView | BrowserView; summary: SourceTab; credentials: SystemCredentials | null; allowedOrigin: string; credentialFields?: { account: string; password: string };
-  plugin: SourcePage; persistStorage: boolean; awaitingStorageRestore?: boolean; checkingSession?: boolean; onLoginPage?: boolean; sessionRevision: number };
+  plugin: SourcePage; persistStorage: boolean; awaitingStorageRestore?: boolean; checkingSession?: boolean; onLoginPage?: boolean; sessionRevision: number;
+  navigationRevision: number; inspectingAuthentication?: boolean; authenticationError?: string };
 
 interface BrowserStoragePersistence {
   load(systemId: string): Record<string, string>;
@@ -59,6 +61,7 @@ export class LoginTabController {
 
   private async captureStorage(tab: Tab): Promise<void> {
     if (!tab.persistStorage || !this.persistence || tab.onLoginPage || tab.awaitingStorageRestore || tab.view.webContents.isDestroyed()) return;
+    if (tab.plugin.loginPage?.authentication && (tab.summary.loading || tab.inspectingAuthentication || tab.authenticationError)) return;
     const revision = tab.sessionRevision;
     try {
       if (new URL(tab.view.webContents.getURL()).origin !== tab.allowedOrigin) return;
@@ -75,6 +78,7 @@ export class LoginTabController {
 
   private async checkSession(tab: Tab): Promise<void> {
     if (!tab.plugin.getSessionState || tab.onLoginPage || tab.awaitingStorageRestore || tab.checkingSession || this.tabs.get(tab.summary.systemId) !== tab) return;
+    if (tab.plugin.loginPage?.authentication && (tab.summary.loading || tab.inspectingAuthentication || tab.authenticationError)) return;
     tab.checkingSession = true;
     const revision = tab.sessionRevision;
     try {
@@ -98,6 +102,37 @@ export class LoginTabController {
     } finally {
       tab.checkingSession = false;
       if (tab.sessionRevision !== revision) void this.checkSession(tab);
+    }
+  }
+
+  private async inspectAuthentication(tab: Tab): Promise<boolean> {
+    const authentication = tab.plugin.loginPage?.authentication;
+    if (!authentication) return true;
+    const revision = tab.navigationRevision, url = tab.view.webContents.getURL();
+    const current = () => this.tabs.get(tab.summary.systemId) === tab && tab.navigationRevision === revision && !tab.view.webContents.isDestroyed();
+    try {
+      if (!sourceOrigins(tab.plugin.loginPage!).includes(new URL(url).origin)) return false;
+      const body = await tab.view.webContents.executeJavaScript('document.body?.innerText?.slice(0, 6000) ?? ""');
+      if (!current()) return false;
+      const message = typeof body === 'string' ? authentication.errorMessage(url, body) : undefined;
+      if (message) {
+        tab.authenticationError = message; tab.summary.error = message;
+        const wasLoginPage = tab.onLoginPage;
+        tab.onLoginPage = true; tab.sessionRevision++;
+        if (!wasLoginPage) {
+          tab.plugin.loginPage?.onLoginPageChange?.(true);
+          void this.persistence?.forget?.(tab.summary.systemId).catch(() => {
+            console.warn('原系统会话快照暂未清除', { systemId: tab.summary.systemId });
+          });
+        }
+        this.publishSession(tab, { systemId: tab.summary.systemId, status: 'logged-out', message });
+        console.warn('原系统登录授权未完成', { systemId: tab.summary.systemId, reason: 'AUTHENTICATION_PAGE_ERROR' });
+        this.publish(); return false;
+      }
+      return true;
+    } catch { return current(); }
+    finally {
+      if (current()) { tab.inspectingAuthentication = false; authentication.setLoading(tab.summary.loading); }
     }
   }
 
@@ -155,9 +190,11 @@ export class LoginTabController {
       callback(true);
       console.info('原系统证书定向校验通过', { systemId: plugin.id, origin: loginPage.allowedOrigin });
     });
-    const tab: Tab = { view, credentials, plugin, persistStorage: options.persistStorage !== false, allowedOrigin: loginPage.allowedOrigin, credentialFields: loginPage.credentialFields, sessionRevision: 0, summary: {
+    const tab: Tab = { view, credentials, plugin, persistStorage: options.persistStorage !== false, allowedOrigin: loginPage.allowedOrigin, credentialFields: loginPage.credentialFields, sessionRevision: 0,
+      navigationRevision: 0, inspectingAuthentication: Boolean(loginPage.authentication), summary: {
       systemId: plugin.id, systemName: plugin.name, displayUrl: this.displayUrl(loginPage.url), loading: true,
     } };
+    loginPage.authentication?.setLoading(true);
     tab.awaitingStorageRestore = Boolean(options.url && tab.persistStorage && this.persistence && loginPage.browserAuth?.sessionStorageKeys?.length);
     this.tabs.set(plugin.id, tab);
     if (!this.sessionTimer) {
@@ -186,8 +223,9 @@ export class LoginTabController {
       if (this.tabs.get(plugin.id) !== tab) return;
       if (successfulMainFrame && loginPage.onLoginPageChange && allowed(url)) {
         const page = new URL(url);
-        const visible = page.origin === configuredLogin.origin && page.pathname.replace(/\/$/, '') === loginPath
-          && (!configuredLogin.hash.startsWith('#/') || hashRoute(page) === hashRoute(configuredLogin));
+        const visible = loginPage.authentication ? loginPage.authentication.isLoginPage(url)
+          : page.origin === configuredLogin.origin && page.pathname.replace(/\/$/, '') === loginPath
+            && (!configuredLogin.hash.startsWith('#/') || hashRoute(page) === hashRoute(configuredLogin));
         if (visible !== tab.onLoginPage) {
           tab.onLoginPage = visible;
           tab.sessionRevision++;
@@ -205,14 +243,37 @@ export class LoginTabController {
       update();
       void this.checkSession(tab);
     };
-    view.webContents.on('did-navigate', (_event, url, status) => observe(url, !(status >= 400)));
+    view.webContents.on('did-navigate', (_event, url, status) => {
+      if (loginPage.authentication && allowed(url)) console.info('原系统登录页面导航', {
+        systemId: plugin.id, origin: new URL(url).origin,
+        phase: loginPage.authentication.isLoginPage(url) ? 'authentication' : 'business', httpStatus: status,
+      });
+      observe(url, !(status >= 400));
+    });
     view.webContents.on('did-navigate-in-page', (_event, url, isMainFrame) => observe(url, isMainFrame));
-    view.webContents.on('did-start-loading', () => { tab.summary.loading = true; tab.summary.error = undefined; update(); });
-    view.webContents.on('did-stop-loading', () => { tab.summary.loading = false; update(); });
+    view.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+      if (!isMainFrame || isInPlace) return;
+      tab.navigationRevision++; tab.inspectingAuthentication = Boolean(loginPage.authentication); tab.authenticationError = undefined;
+      if (loginPage.authentication) tab.sessionRevision++;
+      loginPage.authentication?.setLoading(true);
+    });
+    view.webContents.on('did-start-loading', () => {
+      loginPage.authentication?.setLoading(true);
+      tab.summary.loading = true;
+      if (!tab.authenticationError) tab.summary.error = undefined;
+      update();
+    });
+    view.webContents.on('did-stop-loading', () => {
+      tab.summary.loading = false;
+      if (!tab.inspectingAuthentication) loginPage.authentication?.setLoading(false);
+      update();
+      if (loginPage.authentication) void this.checkSession(tab);
+    });
     view.webContents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
       if (isMainFrame && code !== -3) {
         tab.summary.error = '原系统页面加载失败，请检查网络后点击刷新';
         tab.summary.loading = false;
+        tab.inspectingAuthentication = false; loginPage.authentication?.setLoading(false);
         console.warn('原系统页面加载失败', { systemId: plugin.id, errorCode: code,
           reason: /^ERR_[A-Z_]+$/.test(description) ? description : 'LOAD_FAILED' });
         update();
@@ -220,21 +281,32 @@ export class LoginTabController {
     });
     view.webContents.on('render-process-gone', () => {
       tab.summary.loading = false;
+      tab.inspectingAuthentication = false; loginPage.authentication?.setLoading(false);
       tab.summary.error = '原系统页面已停止响应，请点击刷新恢复';
       update();
     });
     view.webContents.on('will-navigate', (event, url) => { if (!allowed(url)) event.preventDefault(); });
     view.webContents.on('will-redirect', (event, url) => { if (!allowed(url)) event.preventDefault(); });
     view.webContents.on('will-attach-webview', (event) => event.preventDefault());
-    view.webContents.setWindowOpenHandler(({ url }) => {
+    view.webContents.setWindowOpenHandler((details) => {
+      const { url } = details;
       if (allowed(url)) setImmediate(() => {
-        if (!view.webContents.isDestroyed()) void view.webContents.loadURL(url).catch(() => {});
+        if (!view.webContents.isDestroyed() && this.tabs.get(plugin.id) === tab) {
+          try {
+            const loadOptions = sourceWindowLoadOptions(details);
+            if (loginPage.authentication) console.info('原系统新窗口导航', { systemId: plugin.id, origin: new URL(url).origin, method: details.postBody ? 'POST' : 'GET' });
+            void view.webContents.loadURL(url, loadOptions).catch(() => {});
+          } catch {
+            tab.summary.error = '原系统新窗口表单无法打开，请从登录入口重试'; update();
+          }
+        }
       });
       return { action: 'deny' };
     });
     let storageRestored = false;
-    view.webContents.on('did-finish-load', () => { void this.checkSession(tab); });
+    view.webContents.on('did-finish-load', () => { if (!loginPage.authentication) void this.checkSession(tab); });
     view.webContents.on('did-finish-load', () => { void (async () => {
+      if (!await this.inspectAuthentication(tab)) return;
       // Never copy the portal's sessionStorage into a cross-origin SSO destination.
       if (tab.persistStorage && !tab.onLoginPage && !storageRestored && this.persistence && new URL(view.webContents.getURL()).origin === loginPage.allowedOrigin) {
         storageRestored = true;
@@ -262,6 +334,7 @@ export class LoginTabController {
         tab.awaitingStorageRestore = false;
         void this.checkSession(tab);
       }
+      if (loginPage.authentication) void this.checkSession(tab);
     }); });
     if (!options.background) this.activate(plugin.id);
     else this.publish();
@@ -273,6 +346,7 @@ export class LoginTabController {
         errorCode: typeof failure?.errno === 'number' ? failure.errno : undefined,
         reason: typeof failure?.code === 'string' && /^ERR_[A-Z_]+$/.test(failure.code) ? failure.code : 'LOAD_FAILED' });
       tab.summary.loading = false;
+      tab.inspectingAuthentication = false; loginPage.authentication?.setLoading(false);
       tab.summary.error = '原系统页面加载失败，请检查网络后点击刷新';
       update();
     });
@@ -363,6 +437,7 @@ export class LoginTabController {
       this.closeVersions.set(systemId, this.closeVersion(systemId) + 1);
       const tab = this.tabs.get(systemId);
       if (!tab) return;
+      tab.plugin.loginPage?.authentication?.setLoading(false);
       tab.plugin.loginPage?.cancelBackgroundWork?.();
       if (this.activeSystemId === systemId) this.activate(null);
       this.tabs.delete(systemId);
@@ -383,7 +458,13 @@ export class LoginTabController {
     this.window = null;
   }
 
-  reload(systemId: string): void { this.requireTab(systemId).view.webContents.reload(); }
+  reload(systemId: string): void {
+    const tab = this.requireTab(systemId);
+    if (tab.authenticationError && tab.plugin.loginPage) {
+      // A used ST/code must not be replayed by reloading the callback URL.
+      void tab.view.webContents.loadURL(tab.plugin.loginPage.url).catch(() => {});
+    } else tab.view.webContents.reload();
+  }
 
   back(systemId: string): boolean {
     const contents = this.requireTab(systemId).view.webContents;
@@ -412,7 +493,7 @@ export class LoginTabController {
   }
 
   private displayUrl(url: string): string {
-    try { const parsed = new URL(url); return parsed.origin + parsed.pathname; } catch { return ''; }
+    try { const parsed = new URL(url); return parsed.origin + parsed.pathname.replace(/;[^/]*/g, ''); } catch { return ''; }
   }
 
   private resize(): void {

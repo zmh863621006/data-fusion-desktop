@@ -1,10 +1,11 @@
 import type { BusinessSystemPlugin } from '../../core/plugins/types';
 import type { SessionState } from '../../core/session/types';
 import { observeBrowserAuth, clearBrowserAuth } from '../../main/browser-auth';
+import { equipmentLoginError } from '../source-login-errors';
 import {
   DEFAULT_EQUIPMENT_CITY, EQUIPMENT_API, EQUIPMENT_CITIES, EQUIPMENT_LOGIN_URL, EQUIPMENT_ORIGIN,
   EQUIPMENT_PARTITION, EQUIPMENT_SSO_ORIGIN, EQUIPMENT_SYSTEM_ID, EQUIPMENT_SYSTEM_NAME, EQUIPMENT_VERSION,
-  equipmentDate, PERSONNEL_ASSESSMENT, USE_REGISTRATION,
+  equipmentDate, equipmentLoginPage, PERSONNEL_ASSESSMENT, USE_REGISTRATION,
 } from './catalog';
 import { SpecialEquipmentClient, type EquipmentClientOptions } from './client';
 import { querySpecialEquipment } from './query';
@@ -38,6 +39,7 @@ export function createSpecialEquipmentPlugin(options: EquipmentClientOptions = {
       url: EQUIPMENT_LOGIN_URL, allowedOrigin: EQUIPMENT_ORIGIN, additionalAllowedOrigins: [EQUIPMENT_SSO_ORIGIN],
       partition: EQUIPMENT_PARTITION,
       onLoginPageChange: visible => client.setLoginVisible(visible),
+      authentication: { isLoginPage: equipmentLoginPage, setLoading: loading => client.setBrowserLoading(loading), errorMessage: equipmentLoginError },
       onNavigate: url => client.noteNavigation(url),
     },
     auth: {

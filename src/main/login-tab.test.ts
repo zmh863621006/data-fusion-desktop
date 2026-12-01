@@ -371,6 +371,79 @@ describe('persistent source system tabs', () => {
     expect(contents.executeJavaScript).not.toHaveBeenCalled();
     controller.close();
   });
+
+  it('forwards a new-window SSO form as POST with its original referrer, and still blocks other origins', async () => {
+    const controller = new LoginTabController(), source = plugin('a');
+    source.loginPage!.additionalAllowedOrigins = ['https://sso.example'];
+    controller.open(windowMock(), source);
+    const contents = mocks.views[0].webContents;
+    const handler = contents.setWindowOpenHandler.mock.calls[0][0];
+    const referrer = { url: source.loginPage!.url, policy: 'strict-origin-when-cross-origin' };
+    const data = [{ type: 'rawData', bytes: Buffer.from('client_id=fixture&code=one-use') }];
+    expect(handler({ url: 'https://sso.example/authorize', referrer, postBody: { contentType: 'application/x-www-form-urlencoded', data } })).toEqual({ action: 'deny' });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(contents.loadURL).toHaveBeenLastCalledWith('https://sso.example/authorize', {
+      postData: data, httpReferrer: referrer, extraHeaders: 'Content-Type: application/x-www-form-urlencoded',
+    });
+    handler({ url: 'https://untrusted.example/authorize', referrer, postBody: { contentType: 'application/x-www-form-urlencoded', data } });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(contents.loadURL).toHaveBeenCalledTimes(2);
+    controller.close();
+  });
+
+  it('waits for an SSO document inspection and complete load before probing, without getting stuck on an iframe reload', async () => {
+    vi.useFakeTimers();
+    const controller = new LoginTabController(), source = plugin('a');
+    source.loginPage!.url = 'https://a.example/home';
+    const setLoading = vi.fn(), onLoginPageChange = vi.fn();
+    source.loginPage!.onLoginPageChange = onLoginPageChange;
+    source.loginPage!.authentication = { isLoginPage: url => new URL(url).pathname === '/sso/login', setLoading, errorMessage: () => undefined };
+    source.getSessionState = vi.fn(async () => ({ systemId: 'a', status: 'authenticated' as const }));
+    controller.open(windowMock(), source);
+    const contents = mocks.views[0].webContents;
+    contents.emit('did-navigate', {}, contents.url, 200);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(source.getSessionState).not.toHaveBeenCalled();
+    let inspected!: (body: string) => void;
+    contents.executeJavaScript.mockImplementationOnce(() => new Promise(resolve => { inspected = resolve; }));
+    contents.emit('did-finish-load'); contents.emit('did-stop-loading');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(source.getSessionState).not.toHaveBeenCalled();
+    inspected('业务首页'); await vi.advanceTimersByTimeAsync(0);
+    expect(source.getSessionState).toHaveBeenCalledOnce();
+    expect(onLoginPageChange).toHaveBeenLastCalledWith(false); expect(setLoading).toHaveBeenLastCalledWith(false);
+    contents.emit('did-start-navigation', {}, 'https://a.example/frame', false, false);
+    contents.emit('did-start-loading'); contents.emit('did-stop-loading');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(source.getSessionState).toHaveBeenCalledTimes(2);
+    controller.close(); expect(setLoading).toHaveBeenLastCalledWith(false);
+  });
+
+  it('shows a credential-free CAS error and restarts at the clean entry rather than replaying its ticket', async () => {
+    vi.useFakeTimers();
+    const controller = new LoginTabController(), source = plugin('a'), window = windowMock();
+    source.loginPage!.url = 'https://a.example/business';
+    source.loginPage!.onLoginPageChange = vi.fn();
+    source.loginPage!.authentication = {
+      isLoginPage: url => new URL(url).pathname === '/sso/login', setLoading: vi.fn(),
+      errorMessage: (_url, body) => body.includes('TicketValidationException') ? '单点登录回调地址不一致，请点击刷新重新登录' : undefined,
+    };
+    source.getSessionState = vi.fn(async () => ({ systemId: 'a', status: 'authenticated' as const }));
+    controller.open(window, source);
+    const contents = mocks.views[0].webContents;
+    contents.url = 'https://a.example/business;JSESSIONIDSSX=must-not-leak?ticket=ST-secret';
+    contents.emit('did-navigate', {}, contents.url, 200);
+    contents.executeJavaScript.mockResolvedValue('TicketValidationException: ST-secret does not match supplied service;JSESSIONIDSSX=must-not-leak');
+    contents.emit('did-finish-load'); contents.emit('did-stop-loading');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(source.getSessionState).not.toHaveBeenCalled();
+    expect(controller.state().tabs[0].error).toContain('回调地址不一致');
+    expect(JSON.stringify(vi.mocked(window.webContents.send).mock.calls)).not.toMatch(/must-not-leak|ST-secret|JSESSIONIDSSX/);
+    controller.reload('a');
+    expect(contents.loadURL).toHaveBeenLastCalledWith('https://a.example/business');
+    expect(contents.reload).not.toHaveBeenCalled();
+    controller.close();
+  });
   it('reads only named main-process portal keys before validating login, including SPA navigation', async () => {
     const controller = new LoginTabController(); const source = plugin('a'); const accept = vi.fn();
     source.loginPage!.browserAuth = { localStorageKeys: ['pro__Access-Token'], sessionStorageKeys: ['Authorization', 'userId'], accept };

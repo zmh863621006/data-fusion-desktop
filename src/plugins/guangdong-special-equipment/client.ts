@@ -62,6 +62,7 @@ export class SpecialEquipmentClient {
   private revision = 0;
   private rejected = false;
   private loginVisible = false;
+  private browserLoading = false;
   private readonly fetcher: NonNullable<EquipmentClientOptions['fetcher']>;
   private readonly gate: RequestGate;
 
@@ -89,6 +90,7 @@ export class SpecialEquipmentClient {
     this.loginVisible = visible;
     if (visible) this.clear();
   }
+  setBrowserLoading(loading: boolean): void { this.browserLoading = loading; }
 
   noteNavigation(url: string): void {
     const home = equipmentHomeRoute(url);
@@ -126,6 +128,7 @@ export class SpecialEquipmentClient {
   }
 
   async validateSession(signal?: AbortSignal): Promise<{ displayName: string }> {
+    if (this.browserLoading || this.loginVisible) throw sourceFailure('特种设备登录页面正在跳转，请稍候');
     const reply = await this.request(this.revision, WORKBENCH_PATH, undefined, signal);
     if (!record(reply) || !['areaCode', 'registerPermits', 'examOperatorPermits'].every(key => Object.hasOwn(reply, key))) {
       throw sourceFailure('特种设备工作台未返回有效会话信息');

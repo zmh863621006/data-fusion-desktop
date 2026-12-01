@@ -8,6 +8,12 @@ export const FOOD_DRUG_ORIGIN = 'https://jg.gdfda.gov.cn';
 export const FOOD_DRUG_HOME = FOOD_DRUG_ORIGIN + '/dsxk/framework/ums/main.jsp';
 export const FOOD_DRUG_SSO_PATH = '/sso/login';
 export const FOOD_DRUG_LOGIN = FOOD_DRUG_ORIGIN + FOOD_DRUG_SSO_PATH + '?' + new URLSearchParams({ service: FOOD_DRUG_HOME });
+export function foodDrugLoginPage(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.origin === FOOD_DRUG_ORIGIN && url.pathname.split(';')[0].replace(/\/$/, '') === FOOD_DRUG_SSO_PATH;
+  } catch { return false; }
+}
 export const FOOD_DRUG_PARTITION = 'persist:guangdong-food-drug';
 
 export const FOOD_DRUG_LICENSES = [

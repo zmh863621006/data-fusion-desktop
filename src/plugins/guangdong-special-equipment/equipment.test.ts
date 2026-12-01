@@ -201,6 +201,18 @@ it('keeps a workbench session valid when a matter denies access and separates ve
   expect(await plugin.sessionRecovery!.snapshot()).toBeNull();
 });
 
+it('pauses browser-driven verification during SSO navigation without discarding a reusable API token', async () => {
+  const fetcher = vi.fn(async () => workbench());
+  const { plugin } = await connectedPlugin(fetcher);
+  plugin.loginPage!.authentication!.setLoading(true);
+  expect((await plugin.getSessionState()).status).toBe('unverified');
+  expect(fetcher).not.toHaveBeenCalled();
+  expect((await plugin.sessionRecovery!.snapshot())?.token).toBe(token);
+  plugin.loginPage!.authentication!.setLoading(false);
+  expect((await plugin.getSessionState()).status).toBe('authenticated');
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
 it('fails a repeated page rather than returning a partial batch', async () => {
   const { plugin } = await connectedPlugin(async url => {
     if (url.includes('/exam/queryMultipleTask/')) return page(Array.from({ length: 200 }, (_, i) => ({ id: `ID-${i}` })), 201);

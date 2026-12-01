@@ -68,13 +68,19 @@ it('validates cookies via a limited query and distinguishes SSO from unavailable
   const plugin = createFoodDrugPlugin({ fetcher, minimumIntervalMs: 0, now: () => Date.parse('2026-11-22T16:05:00Z') });
   const login = new URL(plugin.loginPage!.url);
   expect(login.origin).toBe(FOOD_DRUG_ORIGIN);
-  expect(login.pathname).toBe('/sso/login');
-  expect(login.searchParams.get('service')).toBe(FOOD_DRUG_HOME);
+  expect(login.href).toBe(FOOD_DRUG_HOME);
+  expect(login.search).toBe('');
+  expect(plugin.loginPage!.authentication!.isLoginPage(login.href)).toBe(false);
+  expect(plugin.loginPage!.authentication!.isLoginPage(FOOD_DRUG_ORIGIN + '/sso/login;JSESSIONID=fixture?service=fixture')).toBe(true);
   expect(plugin.matters[0].createDefaultContext!().filters).toEqual({ startDate: day, endDate: day });
   plugin.loginPage!.onLoginPageChange!(true);
   expect((await plugin.getSessionState()).status).toBe('expired');
   expect(fetcher).not.toHaveBeenCalled();
   plugin.loginPage!.onLoginPageChange!(false);
+  plugin.loginPage!.authentication!.setLoading(true);
+  expect((await plugin.getSessionState()).status).toBe('unverified');
+  expect(fetcher).not.toHaveBeenCalled();
+  plugin.loginPage!.authentication!.setLoading(false);
   expect((await plugin.getSessionState()).status).toBe('authenticated');
   fetcher.mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: '/sso/login' } }));
   expect((await plugin.getSessionState()).status).toBe('expired');
@@ -82,6 +88,16 @@ it('validates cookies via a limited query and distinguishes SSO from unavailable
   expect((await plugin.getSessionState()).status).toBe('expired');
   fetcher.mockResolvedValueOnce(new Response(null, { status: 403 }));
   expect((await plugin.getSessionState()).status).toBe('unverified');
+});
+
+it('treats CAS validation documents and rewritten login redirects as expired without retrying or exposing the ticket', async () => {
+  const fetcher = vi.fn(async () => new Response('TicketValidationException: Ticket ST-secret does not match supplied service. main.jsp;JSESSIONIDSSX=secret'));
+  const plugin = createFoodDrugPlugin({ fetcher, minimumIntervalMs: 0 });
+  expect((await plugin.getSessionState()).status).toBe('expired');
+  expect(fetcher).toHaveBeenCalledOnce();
+  fetcher.mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: '/sso/login;JSESSIONID=fixture?service=fixture' } }));
+  expect((await plugin.getSessionState()).status).toBe('expired');
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
 it('rejects duplicate pages before querying details and rejects invalid dates before sending requests', async () => {

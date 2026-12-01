@@ -2,9 +2,10 @@ import { AppError } from '../../core/errors/app-error';
 import type { BusinessSystemPlugin } from '../../core/plugins/types';
 import type { SessionState } from '../../core/session/types';
 import { clearBrowserAuth } from '../../main/browser-auth';
+import { foodDrugLoginError } from '../source-login-errors';
 import {
-  FOOD_DRUG_HOME, FOOD_DRUG_LICENSES, FOOD_DRUG_LOGIN, FOOD_DRUG_ORIGIN, FOOD_DRUG_PARTITION,
-  FOOD_DRUG_SYSTEM_ID, FOOD_DRUG_SYSTEM_NAME, FOOD_DRUG_VERSION, foodDrugPreviousDay,
+  FOOD_DRUG_HOME, FOOD_DRUG_LICENSES, FOOD_DRUG_ORIGIN, FOOD_DRUG_PARTITION,
+  FOOD_DRUG_SYSTEM_ID, FOOD_DRUG_SYSTEM_NAME, FOOD_DRUG_VERSION, foodDrugPreviousDay, foodDrugLoginPage,
 } from './catalog';
 import { FoodDrugClient, type FoodDrugClientOptions } from './client';
 import { queryFoodDrug } from './query';
@@ -12,8 +13,10 @@ import { queryFoodDrug } from './query';
 export function createFoodDrugPlugin(options: FoodDrugClientOptions = {}): BusinessSystemPlugin {
   const client = new FoodDrugClient(options);
   let loginVisible = false;
+  let loading = false;
   const previousDay = () => foodDrugPreviousDay(options.now?.());
   const verify = async (signal: AbortSignal) => {
+    if (loading) throw new AppError('REMOTE_REQUEST_FAILED', '食药监登录页面正在跳转，请稍候', { retryable: false });
     if (loginVisible) throw new AppError('SESSION_EXPIRED', '食药监仍停留在登录页');
     const day = previousDay();
     await client.list(FOOD_DRUG_LICENSES[0], day, day, 1, 1, signal, true);
@@ -37,8 +40,10 @@ export function createFoodDrugPlugin(options: FoodDrugClientOptions = {}): Busin
     workspaceMode: 'return-ledger',
     loginMode: 'embedded',
     loginPage: {
-      url: FOOD_DRUG_LOGIN, partition: FOOD_DRUG_PARTITION, allowedOrigin: FOOD_DRUG_ORIGIN,
+      // Establish the business session before CAS, as in the original browser flow.
+      url: FOOD_DRUG_HOME, partition: FOOD_DRUG_PARTITION, allowedOrigin: FOOD_DRUG_ORIGIN,
       onLoginPageChange: visible => { loginVisible = visible; },
+      authentication: { isLoginPage: foodDrugLoginPage, setLoading: value => { loading = value; }, errorMessage: foodDrugLoginError },
     },
     auth: {
       getState, login: getState,
