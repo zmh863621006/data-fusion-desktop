@@ -1,4 +1,11 @@
 export const IPC_CHANNELS = {
+  rentalIntakeImport: 'rental-intake:import',
+  rentalIntakeCreate: 'rental-intake:create',
+  rentalIntakeState: 'rental-intake:state',
+  rentalIntakeDetail: 'rental-intake:detail',
+  rentalIntakeCancel: 'rental-intake:cancel',
+  rentalIntakeContinue: 'rental-intake:continue',
+  rentalIntakeReconcile: 'rental-intake:reconcile',
   rendererReady: 'renderer:ready',
   rendererFailed: 'renderer:failed',
   recordsChanged: 'records:changed',

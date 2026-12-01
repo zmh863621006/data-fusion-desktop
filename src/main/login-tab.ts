@@ -43,6 +43,11 @@ export class LoginTabController {
     return { tabs: [...this.tabs.values()].map(({ summary }) => ({ ...summary })), activeSystemId: this.activeSystemId };
   }
   activityVersion(): number { return this.activity; }
+  /** Native automation may access only the source tab owned by this controller. Never exposed over IPC. */
+  getSourceContents(systemId: string): import('electron').WebContents | undefined {
+    const tab = this.tabs.get(systemId);
+    return tab && !tab.view.webContents.isDestroyed() ? tab.view.webContents : undefined;
+  }
   closeVersion(systemId: string): number { return this.closeVersions.get(systemId) ?? 0; }
   openDevToolsForActiveTab(): boolean {
     const tab = this.activeSystemId ? this.tabs.get(this.activeSystemId) : undefined;

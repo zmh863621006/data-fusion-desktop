@@ -10,6 +10,7 @@ import {
 import { OneWindowClient, type OneWindowClientOptions } from './client';
 import { mergeOneWindowRecord, queryOneWindow } from './query';
 import type { OneWindowRecord } from './types';
+import { RENTAL_INTAKE_MATTERS } from '../../core/rental-intake/schema';
 
 export * from './catalog';
 export { OneWindowClient } from './client';
@@ -40,7 +41,7 @@ export function createOneWindowPlugin(options: OneWindowClientOptions = {}): Bus
   ];
   const plugin: BusinessSystemPlugin = {
     id: ONE_WINDOW_SYSTEM_ID, name: ONE_WINDOW_SYSTEM_NAME, version: ONE_WINDOW_VERSION,
-    description: '广告审批与门楣招牌备案完整详情回流、定时采集和推送后台',
+    description: '城管事项详情回流、定时推送与街道租赁申请表辅助受理',
     workspaceMode: 'detail-ledger', loginMode: 'embedded', supportsCredentialConfiguration: true,
     loginPage: { url: ONE_WINDOW_LOGIN_URL, allowedOrigin: ONE_WINDOW_ORIGIN, partition: ONE_WINDOW_PARTITION,
       credentialPaths: [new URL(ONE_WINDOW_LOGIN_URL).pathname],
@@ -55,14 +56,19 @@ export function createOneWindowPlugin(options: OneWindowClientOptions = {}): Bus
       },
     },
     sessionRecovery: { snapshot: () => null, restore() {}, validate: verify, homeUrl: () => ONE_WINDOW_HOME_URL },
-    matters: ONE_WINDOW_MATTERS.map(matter => ({
+    matters: [...ONE_WINDOW_MATTERS.map(matter => ({
       id: matter.id, name: matter.name, departmentId: 'urban-management', departmentName: '城管局', departmentOrder: 0,
       description: '采集办件列表、主体资料、电子表单、办理意见及相关文件目录。',
       querySchema, uniqueKey: ['bsnum'], executionMode: 'one-click-return', listColumns: ONE_WINDOW_LIST_COLUMNS,
       createDefaultContext: () => ({ page: 1, pageSize: 100, filters: { dateType: 'all', startDate: '', endDate: '', state: '' } }),
       query: context => queryOneWindow(client, matter, context, options.now?.() ?? Date.now()),
       mergeRecord: (incoming, previous) => mergeOneWindowRecord(incoming as OneWindowRecord, previous as OneWindowRecord),
-    })),
+    } satisfies BusinessMatter)), ...RENTAL_INTAKE_MATTERS.map(matter => ({
+      ...matter, departmentId: 'subdistrict-office', departmentName: '街道办', departmentOrder: 1,
+      description: '导入填写好的 Word 申请表，核对补齐后创建自动受理任务。',
+      executionMode: 'automation' as const, queryAvailable: false as const, querySchema: [], uniqueKey: ['id'],
+      async query(): Promise<never> { throw new AppError('QUERY_INVALID', '请使用申请表导入与受理任务入口'); },
+    }))],
     async initialize() {}, getSessionState: getState,
   };
   return plugin;

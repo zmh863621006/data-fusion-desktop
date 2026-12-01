@@ -12,7 +12,7 @@ export interface BatchReturnMatter {
   departmentName?: string;
   departmentOrder?: number;
   matterOrder?: number;
-  executionMode?: 'interactive-query' | 'one-click-return';
+  executionMode?: 'interactive-query' | 'one-click-return' | 'automation';
   querySchema: QueryFieldSchema[];
   defaultFilters?: Record<string, unknown>;
 }

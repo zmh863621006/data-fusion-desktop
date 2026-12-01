@@ -69,6 +69,8 @@ import { randomUUID } from 'node:crypto';
 import { createHousingRentalPlugin, HousingRentalClient } from '../plugins/shenzhen-housing-rental';
 import housingCatalog from '../plugins/shenzhen-housing-rental/matter-catalog.json';
 import { HousingBindingService } from './housing-binding-service';
+import { RentalIntakeService } from './rental-intake-service';
+import { RentalIntakeSource } from './rental-intake-source';
 import { createHousingTemplate } from '../core/housing-binding/workbook';
 import { HOUSING_SYSTEM_ID, HOUSING_MATTER_ID } from '../core/housing-binding/types';
 import { ReturnUploadQueue, type ReturnUploadState } from '../core/returns/upload-queue';
@@ -180,6 +182,7 @@ export class AppRuntime {
   private hrssReturnPending = 0;
   private oneWindowService?: OneWindowService;
   private housingBindingService?: HousingBindingService;
+  private rentalIntakeService?: RentalIntakeService;
   private housingTemplate?: { file: string; directory: string };
   private returnBatchService?: ReturnBatchService;
   private returnUploads?: ReturnUploadQueue;
@@ -367,6 +370,12 @@ export class AppRuntime {
       authorize: () => this.requireLicense(HOUSING_SYSTEM_ID, HOUSING_MATTER_ID),
       session: () => housingPlugin.getSessionState({ force: true }) });
     await this.housingBindingService.initialize();
+    this.rentalIntakeService = new RentalIntakeService({ database, tasks: this.tasks,
+      source: new RentalIntakeSource(() => loginTabController.getSourceContents(oneWindowCatalog.id)),
+      authorize: matterId => this.requireLicense(oneWindowCatalog.id, matterId),
+      session: () => oneWindowPlugin.getSessionState({ force: true }),
+      businessOperation: operation => this.businessOperation(operation) });
+    await this.rentalIntakeService.initialize();
   }
 
   async restoreSourceTabs(window: BrowserWindow): Promise<void> {
@@ -401,6 +410,11 @@ export class AppRuntime {
     await this.requireLicense(HOUSING_SYSTEM_ID, HOUSING_MATTER_ID);
     if (!this.housingBindingService) throw new Error('房屋自动绑定模块尚未就绪');
     return this.housingBindingService;
+  }
+  async rentalIntake(): Promise<RentalIntakeService> {
+    await this.requireLicense(oneWindowCatalog.id);
+    if (!this.rentalIntakeService) throw new Error('申请表受理模块尚未就绪');
+    return this.rentalIntakeService;
   }
   async housingBindingTemplate(): Promise<{ fileName: string; directory: string }> {
     await this.housingBinding();
@@ -1033,7 +1047,7 @@ export class AppRuntime {
     this.shuttingDown = true;
     // Abort the queue before waiting for collectors that may be awaiting its HTTP work.
     const drains = [this.tasks.stop(), this.localEnrichment.stop(), this.returnUploads?.stop(),
-      this.housingBindingService?.stop(), this.oneWindowService?.stop(), this.licenseMonitor?.stop(),
+      this.housingBindingService?.stop(), this.rentalIntakeService?.stop(), this.oneWindowService?.stop(), this.licenseMonitor?.stop(),
       ...this.plugins.list().map(plugin => plugin.loginPage?.cancelBackgroundWork?.()),
       this.activeBusinessOperations > 0 ? new Promise<void>(resolve => this.businessDrainWaiters.add(resolve)) : undefined];
     // Even a failed final write must not short-circuit draining other work.

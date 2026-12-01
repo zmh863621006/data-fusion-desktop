@@ -150,6 +150,12 @@ transaction(() => {
     seedSystem.run(catalog.id, catalog.name, catalog.version, now);
     for (const [order, matter] of catalog.matters.entries()) seedOrderedMatter.run(matter.id, catalog.id, matter.name, order, now);
   }
+  // Cataloguing a write workflow never expands an existing signed customer scope.
+  const oneWindowGroup = database.prepare("UPDATE system_matters SET department_id=?,department_name=?,department_order=? WHERE system_id=? AND id=? AND (department_id='' OR department_id IS NULL)");
+  for (const item of oneWindowCatalog.matters) {
+    const street = item.departmentId === 'subdistrict-office';
+    oneWindowGroup.run(street ? 'subdistrict-office' : 'urban-management', street ? '街道办' : '城管局', street ? 1 : 0, oneWindowCatalog.id, item.id);
+  }
   // Rename known defaults only; administrator-defined labels and every grant retain their original identity.
   const renameDefault = database.prepare('UPDATE systems SET name=? WHERE id=? AND name IN (?,?)');
   renameDefault.run(housingCatalog.name, housingCatalog.id, '房屋租赁管理信息系统', '房屋租赁');

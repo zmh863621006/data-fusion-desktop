@@ -17,6 +17,7 @@ import { parseGovernmentExportTarget } from '../core/export/government-target';
 import { exportWarningOptions } from './export-warning';
 import { openExportFolder } from './export-folder';
 import { returnTaskFingerprint } from './return-batch-service';
+import { isRentalIntakeMatter, RENTAL_INTAKE_SYSTEM_ID } from '../core/rental-intake/schema';
 
 function requireSystem(systemId: string) {
   const plugin = appRuntime.plugins.get(systemId);
@@ -53,12 +54,15 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
   };
   const businessChannels = new Set<string>([
     IPC_CHANNELS.housingBindingState, IPC_CHANNELS.housingBindingDetail, IPC_CHANNELS.oneWindowState,
+    IPC_CHANNELS.rentalIntakeState, IPC_CHANNELS.rentalIntakeDetail,
     IPC_CHANNELS.oneWindowRecords, IPC_CHANNELS.returnUploadState, IPC_CHANNELS.returnBatchGet,
     IPC_CHANNELS.hrssDashboardGet, IPC_CHANNELS.tasksList, IPC_CHANNELS.tasksPage,
     IPC_CHANNELS.recordVersions, IPC_CHANNELS.settingsGet, IPC_CHANNELS.auditList,
     IPC_CHANNELS.healthToolState, IPC_CHANNELS.practitionerNumbersGet,
     IPC_CHANNELS.housingBindingImport, IPC_CHANNELS.housingBindingCreate, IPC_CHANNELS.housingBindingRetry,
     IPC_CHANNELS.housingBindingCancel, IPC_CHANNELS.housingBindingTemplate,
+    IPC_CHANNELS.rentalIntakeImport, IPC_CHANNELS.rentalIntakeCreate, IPC_CHANNELS.rentalIntakeCancel,
+    IPC_CHANNELS.rentalIntakeContinue, IPC_CHANNELS.rentalIntakeReconcile,
     IPC_CHANNELS.returnUploadRetry,
     IPC_CHANNELS.oneWindowRun, IPC_CHANNELS.oneWindowRetry, IPC_CHANNELS.oneWindowSavePlan,
     IPC_CHANNELS.licenseActivate, IPC_CHANNELS.licenseImport, IPC_CHANNELS.licenseDeactivate, IPC_CHANNELS.licenseRefresh,
@@ -91,6 +95,23 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
     if (!info.isFile() || info.size > 10 * 1024 * 1024) throw new Error('请选择不超过10MB的.xlsx工作簿');
     return service.importWorkbook(await readFile(file), basename(file));
   });
+  handle(IPC_CHANNELS.rentalIntakeImport, async (event, matterId: unknown) => {
+    trusted(event);
+    if (!isRentalIntakeMatter(matterId)) throw new Error('受理事项无效');
+    await appRuntime.requireLicense(RENTAL_INTAKE_SYSTEM_ID, matterId);
+    const service = await appRuntime.rentalIntake();
+    const selected = await dialog.showOpenDialog({ title: '导入填写好的租赁申请表', properties: ['openFile'], filters: [{ name: 'Word 申请表', extensions: ['doc','docx'] }] });
+    if (selected.canceled || !selected.filePaths.length) return null;
+    const file = selected.filePaths[0], info = await stat(file);
+    if (!info.isFile() || info.size > 10 * 1024 * 1024) throw new Error('请选择不超过10MB的 Word 申请表');
+    return service.importWord(matterId, await readFile(file), basename(file));
+  });
+  handle(IPC_CHANNELS.rentalIntakeCreate, async (event, input) => { trusted(event); return (await appRuntime.rentalIntake()).create(input); });
+  handle(IPC_CHANNELS.rentalIntakeState, async (event, matterId, page) => { trusted(event); return (await appRuntime.rentalIntake()).state(matterId, page); });
+  handle(IPC_CHANNELS.rentalIntakeDetail, async (event, id) => { trusted(event); return (await appRuntime.rentalIntake()).detail(parseIdentifier(id, '任务标识')); });
+  handle(IPC_CHANNELS.rentalIntakeCancel, async (event, id) => { trusted(event); return (await appRuntime.rentalIntake()).cancel(parseIdentifier(id, '任务标识')); });
+  handle(IPC_CHANNELS.rentalIntakeContinue, async (event, id) => { trusted(event); return (await appRuntime.rentalIntake()).continue(parseIdentifier(id, '任务标识')); });
+  handle(IPC_CHANNELS.rentalIntakeReconcile, async (event, id) => { trusted(event); return (await appRuntime.rentalIntake()).reconcile(parseIdentifier(id, '任务标识')); });
   handle(IPC_CHANNELS.housingBindingCreate, async (event, input) => { trusted(event); return (await appRuntime.housingBinding()).create(input); });
   handle(IPC_CHANNELS.housingBindingState, async (event, page) => { trusted(event); return (await appRuntime.housingBinding()).state(page); });
   handle(IPC_CHANNELS.housingBindingDetail, async (event, id, page) => { trusted(event); return (await appRuntime.housingBinding()).detail(parseIdentifier(id, '任务标识'), page); });

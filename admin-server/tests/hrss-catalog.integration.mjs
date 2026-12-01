@@ -57,6 +57,10 @@ test('catalog exposes the four HRSS subdistrict matters and the two new systems 
     'shenzhen-hazardous-chemicals', 'guangdong-special-equipment', 'shenzhen-one-window', 'shenzhen-housing-rental', foodDrugCatalog.id, ...addedSystems.map(system => system.id),
   ].sort());
   assert.equal(bootstrap.systems.find(system => system.id === SYSTEM).name, '广东省集中式人力资源和社会保障一体化门户系统');
+  const streetIntake = bootstrap.matters.filter(matter => matter.system_id === 'shenzhen-one-window' && matter.department_id === 'subdistrict-office');
+  assert.deepEqual(streetIntake.map(matter => [matter.id, matter.name, matter.department_name]), [
+    ['rental-registration', '房屋租赁登记', '街道办'], ['rental-sublease', '房屋租赁转租', '街道办'],
+  ]);
   const matters = bootstrap.matters.filter(matter => matter.system_id === SYSTEM && matter.enabled);
   assert.equal(matters.length, 22);
   assert.equal(new Set(matters.map(matter => matter.department_id)).size, 5);
@@ -75,6 +79,18 @@ test('catalog exposes the four HRSS subdistrict matters and the two new systems 
     assert.deepEqual(bootstrap.matters.filter(matter => matter.system_id === system.id && matter.enabled).map(({ id, name }) => ({ id, name })),
       system.matters);
   }
+});
+
+test('one-window intake permissions are selectable independently and do not expand a city collection grant', async t => {
+  const f = await fixture(t), systemId = 'shenzhen-one-window';
+  const city = await f.issue({ allowedSystems: [systemId], allowedMatters: { [systemId]: ['outdoor-advertising-approval'] }, allowExport: false });
+  const street = await f.issue({ allowedSystems: [systemId], allowedMatters: { [systemId]: ['rental-registration','rental-sublease'] }, allowExport: false });
+  assert.equal(city.status, 201); assert.equal(street.status, 201);
+  const a = await f.api('/api/activate', { key: city.body.activationCode, deviceId: '8'.repeat(64) }, false);
+  const b = await f.api('/api/activate', { key: street.body.activationCode, deviceId: '7'.repeat(64) }, false);
+  assert.equal(a.status, 200); assert.equal(b.status, 200);
+  assert.deepEqual(grant(a.body).allowedMatters[systemId], ['outdoor-advertising-approval']);
+  assert.deepEqual(grant(b.body).allowedMatters[systemId], ['rental-registration','rental-sublease']);
 });
 
 test('HRSS grants carry only selected list ledgers and never permit enterprise enrichment', async t => {

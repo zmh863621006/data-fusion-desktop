@@ -21,7 +21,7 @@ const descriptions: Record<string, string> = {
   'market-access': '市场主体设立、变更等业务记录', 'government-info': '跨部门事项回流与证照字段核对',
   'transport-practitioner': '从业资格业务与办结记录', 'oversize-transport': '超限运输许可与企业信息', 'online-car-permit': '运输证办理记录与字段核对',
   'guangdong-hrss': '就业服务与补贴列表回流、本地台账及数据看板',
-  'shenzhen-one-window': '城管事项完整业务详情回流、定时采集与推送后台',
+  'shenzhen-one-window': '城管事项详情回流与街道租赁申请表辅助受理',
   'shenzhen-housing-rental': '按受理编号与产权证号，批量挂接 Excel 房屋编码',
   'shenzhen-hazardous-chemicals': '按已办流程关联制证数据，核对并导出双公示',
   [EQUIPMENT_SYSTEM_ID]: '使用登记和作业人员考核回流、核对与双公示导出',

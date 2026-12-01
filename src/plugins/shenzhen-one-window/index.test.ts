@@ -167,7 +167,10 @@ describe('Shenzhen one-window full business details', () => {
     const source = fixture();
     const plugin = createOneWindowPlugin({ fetcher: source.fetcher, minimumIntervalMs: 0,
       cookieReader: async () => [{ name: 'webfinal.session.id', value: 'fixture-session' }] });
-    expect(plugin.matters.map(matter => matter.id)).toEqual(ONE_WINDOW_MATTERS.map(matter => matter.id));
+    expect(plugin.matters.map(matter => matter.id)).toEqual([...ONE_WINDOW_MATTERS.map(matter => matter.id), 'rental-registration', 'rental-sublease']);
+    expect(plugin.matters.filter(matter => matter.executionMode === 'automation').map(matter => [matter.id, matter.departmentName, matter.queryAvailable]))
+      .toEqual([['rental-registration', '街道办', false], ['rental-sublease', '街道办', false]]);
+    await expect(plugin.matters.find(matter => matter.id === 'rental-registration')!.query(context)).rejects.toMatchObject({ code: 'QUERY_INVALID' });
     expect(plugin.supportsCredentialConfiguration).toBe(true);
     expect(plugin.loginMode).toBe('embedded');
     expect(plugin.loginPage!.credentialPaths).toEqual(['/Accept/login']);
@@ -180,6 +183,7 @@ describe('Shenzhen one-window full business details', () => {
     expect($(fields.password).map((_, el) => $(el).attr('id')).get()).toEqual(['password']);
     expect(plugin.workspaceMode).toBe('detail-ledger');
     expect((await plugin.getSessionState()).status).toBe('authenticated');
+    expect(source.requests.filter(request => request.url.pathname === ONE_WINDOW_LIST_PATH)).toHaveLength(0);
     plugin.loginPage!.onLoginPageChange!(true);
     await expect(plugin.sessionRecovery!.validate(new AbortController().signal)).rejects.toBeInstanceOf(AppError);
     plugin.loginPage!.onLoginPageChange!(false);

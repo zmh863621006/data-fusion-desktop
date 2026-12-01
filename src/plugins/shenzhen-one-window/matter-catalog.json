@@ -5,6 +5,8 @@
   "version": "0.1.0",
   "matters": [
     { "id": "outdoor-advertising-approval", "name": "设置大型户外广告审批" },
-    { "id": "storefront-signboard-filing", "name": "一楼门楣招牌设置备案" }
+    { "id": "storefront-signboard-filing", "name": "一楼门楣招牌设置备案" },
+    { "id": "rental-registration", "name": "房屋租赁登记", "departmentId": "subdistrict-office", "departmentName": "街道办" },
+    { "id": "rental-sublease", "name": "房屋租赁转租", "departmentId": "subdistrict-office", "departmentName": "街道办" }
   ]
 }

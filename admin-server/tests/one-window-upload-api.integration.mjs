@@ -61,7 +61,8 @@ async function fixture(t) {
 test('one-window upload HTTP routes use the current signed device and selected matter permissions', async t => {
   const f = await fixture(t);
   const catalog = (await f.api('/api/admin/bootstrap', undefined, true)).body;
-  assert.equal(catalog.matters.filter(row => row.system_id === systemId && row.enabled).length, 2);
+  assert.equal(catalog.matters.filter(row => row.system_id === systemId && row.enabled).length, 4);
+  assert.equal((await f.api('/api/one-window/uploads/prepare', { ...f.body, matterId: 'rental-registration' })).status, 400);
   const prepared = await f.api('/api/one-window/uploads/prepare', f.body);
   assert.equal(prepared.status, 200, JSON.stringify(prepared.body));
   assert.equal(prepared.body.state, 'prepared');

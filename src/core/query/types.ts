@@ -57,7 +57,7 @@ export interface BusinessMatter<T = Record<string, unknown>> {
   /** Whether the visible date controls already constrain the remote query. */
   dateFilter?: { mode: 'applied' | 'pending'; message: string };
   /** One-click matters hide query controls and execute with business-defined defaults. */
-  executionMode?: 'interactive-query' | 'one-click-return';
+  executionMode?: 'interactive-query' | 'one-click-return' | 'automation';
   /** A catalogued matter can be browsed before its remote query is available. */
   queryAvailable?: false;
   createDefaultContext?(): QueryContext;

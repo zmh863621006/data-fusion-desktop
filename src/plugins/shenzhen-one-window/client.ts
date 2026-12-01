@@ -95,7 +95,8 @@ export class OneWindowClient {
   async validateSession(signal: AbortSignal): Promise<{ displayName: string }> {
     if (!await this.hasCookie()) throw expired();
     await this.prepare(signal);
-    await this.list(ONE_WINDOW_MATTERS[0], { dateType: 'all', startDate: '', endDate: '', state: '' }, 1, 1, signal);
+    // The authenticated workspace is common to street reception accounts as well.
+    // A city-management list permission is not a prerequisite for being signed in.
     return { displayName: '深圳一窗受理会话' };
   }
 

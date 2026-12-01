@@ -98,7 +98,7 @@ export class OneWindowService {
 
   private matter(matterId: string) {
     const matter = this.options.plugin.matters.find(item => item.id === matterId);
-    if (!matter) throw new Error('一窗平台业务事项无效');
+    if (!matter || matter.executionMode === 'automation') throw new Error('一窗回流业务事项无效');
     return matter;
   }
 
@@ -346,7 +346,7 @@ export class OneWindowService {
       if (retry && !this.uploading.has(retry.task_id)) {
         await this.retry(retry.task_id).catch(() => {});
       }
-      const plans = await Promise.all(this.options.plugin.matters.map(matter => this.plan(matter.id)));
+      const plans = await Promise.all(this.options.plugin.matters.filter(matter => matter.executionMode !== 'automation').map(matter => this.plan(matter.id)));
       if (!plans.some(plan => plan.schedule.enabled || plan.schedule.loginAutoRun)) return;
       const session = await this.options.plugin.getSessionState();
       if (this.stopped) return;
