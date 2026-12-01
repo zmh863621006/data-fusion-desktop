@@ -1,0 +1,40 @@
+# 特种设备统一认证中文产品名兼容修复
+
+2026-12-01，用户安装本地 `1.1.19` 后，特种设备登录仍返回 `status=-1`、服务器内部错误。复查确认当前版本及新 authorization 入口均已生效，前一轮只修正入口初始化和错误提示仍不足以解决问题。
+
+## 可重复的实际原因
+
+安装包 `package.json` 的 `productName` 是“数据融合助手”。Electron 默认把它加入 User-Agent，形成 `数据融合助手/1.1.19` 产品项。统一认证网关收到该中文产品项时，即使来自完全干净的浏览器资料目录，也在 authorization 阶段直接返回错误；正常开发脚本默认产品名为 ASCII，因此之前单纯验证 Electron 内核未覆盖这一差异。
+
+最新现机缓存中的失败 URL 为 canonical authorization 地址，不包含一次性 `store_code`；响应使用 `Cache-Control: private, must-revalidate`、`Pragma: no-cache`。这不支持旧失败票据被重放、或页面仅从缓存恢复的解释。此前进一步考虑的“现有 SSO Cookie 上下文异常”也被干净的真实产品包复现推翻，本修复不清理 Cookie。
+
+## 真实公开入口对照
+
+测试只使用全新本地资料目录和独立分区，正常 TLS 校验始终开启，未扫码或输入任何凭据，未发送业务 API 请求。
+
+| 对照 | 产品和浏览器条件 | 结果 |
+| --- | --- | --- |
+| 基线一 | 开发脚本 ASCII 产品名，真实默认 Electron 44 UA | canonical authorization `302` → login `200` |
+| 基线二 | 去掉附加产品项的真实 Chrome 152 UA | canonical authorization `302` → login `200` |
+| 基线三 | ASCII 产品名，从原站业务首页进入 | 首页 `200` → authorization `302` → login `200` |
+| 实际产品复现 | 与安装包相同 `name=data-fusion-desktop`、`productName=数据融合助手`、`version=1.1.19`，未设置自定义 UA | authorization `200`、JSON `status=-1`；Cookie 初始为空 |
+| 修复对照一 | 相同实际产品包，调用真实 `prepareEquipmentBrowserSession()` | UA 产品项变为 `DataFusion/1.1.19`，authorization `302` → login `200` |
+| 修复对照二 | 相同修复产品包，从原站业务首页进入 | 首页 `200` → authorization `302` → login `200` |
+
+所有对照保留实际 Chrome `152.0.7977.78` 和 Electron `44.3.0`。修复对照只规范化产品项，不伪造浏览器版本。
+
+私有证据目录为 `private/equipment-login-1.1.19-20261201/`：
+
+- `public-native-results.json`：三个普通基线场景。
+- `public-exact-package-result.json`：中文产品名的实际包复现。
+- `public-exact-compatible-results.json`：真实兼容函数的两个修复对照。
+- `ua-verification.json`：基线错误与修复结果的汇总断言。
+- `authorize-cache-summary.json`、`cache-authorization-headers.json`：现机失败入口与缓存控制摘要。
+
+## 实现与验证
+
+`src/main/equipment-browser-session.ts` 复用 `businessRequestUserAgent()`，只为 `persist:guangdong-special-equipment` 调用 `setUserAgent()`。运行时在插件初始化、会话恢复和原系统标签页打开前完成准备；因此页面请求和该分区的接口请求采用一致的兼容产品项。
+
+本次不读取或清空 Cookie，不改其他系统分区、代理、证书校验、会话 token、授权、业务库或源站权限。对应单元测试覆盖现代 Windows、Win7 旧内核、Linux ARM64 和重复初始化；通过 spy 明确验证没有清理存储、操作 Cookie、更改代理或证书。
+
+新增与相关 4 个文件、19 项单元回归通过。主线程接线后，8 个相关文件、71 项集成回归通过。真实 HTTPS 对照已确认能正常进入登录页，未将匿名页面结果表述为真实账号扫码登录成功；完整扫码及业务首页需要修复包继续验收。

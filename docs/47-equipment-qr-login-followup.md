@@ -25,3 +25,25 @@
 私有证据保存在 `private/equipment-login-followup-20261201/`。本次没有安装、发布或修改正在运行的应用，尚未用修复入口完成真实扫码登录；最终结果需要新构建版本中的真实扫码验收。
 
 本地 Windows `1.1.19` 兼容通用测试包已包含本修复，产物及验证见 `docs/46-one-window-rental-intake.md`。尚未安装或发布自动更新，扫码需从新入口重新发起，不能重放旧失败页中的一次性票据。
+
+## 1.1.19 再次复查发现的实际原因
+
+用户随后安装并运行 `1.1.19`，即使打开新的官方 authorization 入口，也立即返回相同 JSON 错误。最新缓存记录确认：失败的 canonical URL 已经不包含 `store_code`；响应要求 `must-revalidate` 并带 `Pragma: no-cache`，因此不能继续解释为旧扫码票据被恢复或失败页面单纯命中缓存。
+
+本次进一步使用实际 Electron `44.3.0`、全新资料目录、独立 Cookie 分区和真实公开 HTTPS 登录入口进行对照，未扫码、未发送账号或密码，拦截所有业务 API 请求：
+
+| 对照条件 | 结果 |
+| --- | --- |
+| 普通测试脚本的 ASCII 产品名，默认 Electron UA | authorization `302`，login `200`，正常登录页 |
+| 同一浏览器移除产品名和 Electron 标识的 Chrome UA | 同样正常，说明无需伪造旧浏览器版本 |
+| 与安装包相同的 `name`、中文 `productName`、`version=1.1.19`，干净默认分区 | 无任何旧 Cookie 也立即复现 authorization `200`、`status=-1`，没有进入登录页 |
+| 同一真实安装元数据，仅通过现有兼容函数把 UA 产品项 `数据融合助手/1.1.19` 改为 `DataFusion/1.1.19` | authorization `302`，login `200`，正常登录页 |
+| 同一兼容 UA 从官方业务首页开始 | 首页 `200` → authorization `302` → login `200`，正常登录页 |
+
+由此确认，本轮可重复的故障来自统一认证网关对 **User-Agent 中中文产品名称** 的处理。此前普通开发脚本没有复现，是因为开发脚本默认使用 ASCII 产品名；仅验证内核版本没有覆盖真实安装包的产品元数据。本次证据不支持清空现场 Cookie 或认定其失效，也不需要取消证书校验、更改代理或改变 Chromium/Electron 的实际版本。
+
+新增 `prepareEquipmentBrowserSession()`，复用现有 `businessRequestUserAgent()`，在特种设备分区加载页面或恢复会话前规范化 UA 产品项。操作只调用该分区的 `setUserAgent`，不读取或清理 Cookie、存储、其他系统分区，不修改业务数据库或授权。运行时接线应在 `plugins.initialize()`、会话恢复和任何原系统标签页打开之前完成。
+
+新增与相关 4 个测试文件、19 项单元回归通过，覆盖 Windows 现代内核、Win7 旧内核和 Linux ARM64 的真实版本保留，以及不清理 Cookie/存储/代理/证书设置。真实 HTTPS 对照证据位于私有目录 `private/equipment-login-1.1.19-20261201/ua-verification.json`。当前已验证的是授权入口正常显示登录页；最终扫码登录业务首页仍需修复包中的真实账号验收，不能把匿名登录页测试表述为完整登录成功。
+
+完整产品元数据对照、修复接线与最终证据索引见 `docs/48-equipment-unicode-user-agent.md`。
