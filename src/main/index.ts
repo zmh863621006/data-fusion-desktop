@@ -17,7 +17,9 @@ import { businessBootstrapContext } from './business-bootstrap-context';
 import { StartupBusinessUpdates } from './startup-business-updates';
 import { installMainWindowF12 } from './devtools';
 import { RendererStartupGuard } from './renderer-startup';
+import { installBrowserUserAgentPolicy } from './browser-user-agent';
 
+installBrowserUserAgentPolicy();
 configureLinuxSecretStorage(app.commandLine);
 
 let mainWindow: BrowserWindow | null = null;

@@ -11,6 +11,6 @@ it('uses direct source routing and a compatible product name without changing th
   vi.mocked(session.fromPartition).mockReturnValue(browser as unknown as ReturnType<typeof session.fromPartition>);
   await prepareHrssBrowserSession();
   expect(session.fromPartition).toHaveBeenCalledExactlyOnceWith('persist:guangdong-hrss');
-  expect(browser.setUserAgent).toHaveBeenCalledExactlyOnceWith('Mozilla/5.0 (X11; Linux aarch64) DataFusion/1.1.14 Chrome/152.0.7977.78 Electron/44.3.0 Safari/537.36');
+  expect(browser.setUserAgent).toHaveBeenCalledExactlyOnceWith('Mozilla/5.0 (X11; Linux aarch64) Chrome/152.0.7977.78 Safari/537.36');
   expect(browser.setProxy).toHaveBeenCalledExactlyOnceWith({ mode: 'direct' });
 });

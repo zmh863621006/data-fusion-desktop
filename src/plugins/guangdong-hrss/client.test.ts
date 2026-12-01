@@ -180,7 +180,7 @@ describe('人社访问凭据与接口边界',()=>{
     const nativeFetch=vi.fn(async(_url:string,init:RequestInit)=>{
       const headers=new Headers(init.headers);
       if(headers.get('user-agent')?.includes('数据融合助手'))return new Response(null,{status:500});
-      expect(headers.get('user-agent')).toBe(agent.replace('数据融合助手/','DataFusion/'));
+      expect(headers.get('user-agent')).toBe(agent.replace(/ 数据融合助手\/[^ ]+| Electron\/[^ ]+/g, ''));
       expect(headers.get('access-token')).toBe('fixture-valid-browser-session');
       return json({appcode:'200',success:true,data:{total:0}});
     });

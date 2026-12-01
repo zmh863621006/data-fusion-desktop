@@ -38,3 +38,18 @@
 本次不读取或清空 Cookie，不改其他系统分区、代理、证书校验、会话 token、授权、业务库或源站权限。对应单元测试覆盖现代 Windows、Win7 旧内核、Linux ARM64 和重复初始化；通过 spy 明确验证没有清理存储、操作 Cookie、更改代理或证书。
 
 新增与相关 4 个文件、19 项单元回归通过。主线程接线后，8 个相关文件、71 项集成回归通过。真实 HTTPS 对照已确认能正常进入登录页，未将匿名页面结果表述为真实账号扫码登录成功；完整扫码及业务首页需要修复包继续验收。
+
+## 1.1.21 统一移除所有应用浏览器标识
+
+用户随后要求全部内置浏览器请求都不再带“数据融合助手”、英文应用名或 Electron 附加产品项。最终实现从单个特种设备分区策略改为全局标准浏览器策略：`installBrowserUserAgentPolicy()` 在主进程业务初始化之前规范化 `app.userAgentFallback`，并监听后续 `session-created`；`prepareBusinessBrowserSessions()` 同时准备固定启动壳已创建的默认分区，以及所有现有业务系统和公示平台分区。
+
+`businessRequestUserAgent()` 保留标准浏览器产品项及实际操作系统、架构、Chrome 版本，去除中文和英文应用产品项、Electron 项及非 HTTP 字符。旧的特种设备专用准备函数已被该全局策略取代。策略只修改 UA，不读取或清理 Cookie、业务数据、会话存储，不调整代理、TLS 或授权。
+
+新增全局策略 7 项单元测试通过：现代 Windows、Win7 旧内核和 Linux ARM64 的平台/Chrome 版本保留；默认 fallback；全部后续会话；已存在默认、业务和公示分区；去重与重复初始化。测试同时确认 Cookie、存储、代理、证书 API 均未调用。整合后的全量桌面回归共 163 个文件、1506 项通过。
+
+另以与最终 `1.1.21` 包相同的中文产品元数据，在独立资料目录中直接加载真实新全局策略，再次匿名访问公开 HTTPS 入口。两场均正常：
+
+- canonical authorization：`302` → login `200`。
+- 官方业务首页：`200` → authorization `302` → login `200`。
+
+两场实际 UA 均为 `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.78 Safari/537.36`，不含中文产品名、任何 DataFusion 项或 Electron 项。未扫码、未输入凭据、未发出业务 API 请求，未修改正在运行应用的 Cookie。新证据单独保存在同一私有目录的 `public-global-standard-results.json` 和 `global-ua-verification.json`，此前的全部对照证据保留。完整真实账号登录仍由修复包中的扫码验收确认。
