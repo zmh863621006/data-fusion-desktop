@@ -152,6 +152,7 @@ const desktopApi = {
     },
   },
   systems: {
+    setSidebarCollapsed: (collapsed:boolean):Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.sidebarCollapsed,collapsed),
     tabs: (): Promise<SourceTabsState> => ipcRenderer.invoke(IPC_CHANNELS.systemTabs),
     activateTab: (systemId: string | null): Promise<SourceTabsState> => ipcRenderer.invoke(IPC_CHANNELS.systemTabActivate, systemId),
     onTabsChanged: (listener: (state: SourceTabsState) => void) => {

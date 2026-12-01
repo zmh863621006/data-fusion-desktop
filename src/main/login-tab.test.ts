@@ -44,6 +44,19 @@ function windowMock() {
 }
 
 describe('persistent source system tabs', () => {
+  it('resizes the existing source page with the sidebar without reloading its session',()=>{
+    const controller=new LoginTabController(),window=windowMock();
+    controller.setSidebarCollapsed(true);controller.open(window,plugin('a'));
+    const view=mocks.views[0];
+    expect(view.setBounds).toHaveBeenLastCalledWith({x:72,y:104,width:1368,height:796});
+    controller.setSidebarCollapsed(false);
+    expect(view.setBounds).toHaveBeenLastCalledWith({x:260,y:104,width:1180,height:796});
+    vi.mocked(window.getContentSize).mockReturnValue([1180,720]);window.emit('resize');
+    expect(view.setBounds).toHaveBeenLastCalledWith({x:220,y:104,width:960,height:616});
+    controller.setSidebarCollapsed(true);
+    expect(view.setBounds).toHaveBeenLastCalledWith({x:72,y:104,width:1108,height:616});
+    expect(view.webContents.loadURL).toHaveBeenCalledTimes(1);expect(view.webContents.close).not.toHaveBeenCalled();controller.close();
+  });
   it('preserves independent publication pages without business login polling, credential filling or storage injection', async () => {
     vi.useFakeTimers();
     const controller = new LoginTabController(), window = windowMock();

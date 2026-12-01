@@ -6,9 +6,11 @@ export function BrandMark() {
   return <div className="brand-mark" aria-hidden="true"><img src={applicationMark} alt="" draggable={false} /></div>;
 }
 
-export type IconName = 'home' | 'building' | 'government' | 'person' | 'people' | 'briefcase' | 'equipment' | 'medicine' | 'truck' | 'car' | 'document' | 'components' | 'settings' | 'shield' | 'database' | 'arrow' | 'chevron' | 'upload' | 'download' | 'check' | 'warning' | 'search' | 'close' | 'refresh' | 'dashboard';
+export type IconName = 'home' | 'building' | 'government' | 'person' | 'people' | 'briefcase' | 'equipment' | 'medicine' | 'truck' | 'car' | 'document' | 'components' | 'settings' | 'shield' | 'database' | 'arrow' | 'chevron' | 'upload' | 'download' | 'check' | 'warning' | 'search' | 'close' | 'refresh' | 'dashboard' | 'sidebar-collapse' | 'sidebar-expand';
 
 const paths: Record<IconName, React.ReactNode> = {
+  'sidebar-collapse': <><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m7-11-3 3 3 3"/></>,
+  'sidebar-expand': <><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m4-11 3 3-3 3"/></>,
   dashboard: <><rect x="3" y="3" width="18" height="18" rx="4" /><path d="M7 16v-4m5 4V7m5 9v-7" /></>,
   home: <><path d="m3 10 9-7 9 7" /><path d="M5 9v11h5v-7h4v7h5V9" /></>,
   building: <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M9 7h1m4 0h1M9 11h1m4 0h1M9 15h1m4 0h1M10 21v-3h4v3" /></>,

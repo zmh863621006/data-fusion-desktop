@@ -201,7 +201,7 @@ function ActivationPage({ status, onActivated }: { status: LicenseStatus; onActi
   );
 }
 
-function WorkspaceSidebar({ systems, matters, license, selectedSystemId, selectedMatterId, activePage, onNavigate, onMatterSelect }: {
+function WorkspaceSidebar({ systems, matters, license, selectedSystemId, selectedMatterId, activePage, onNavigate, onMatterSelect, collapsed, toggling, onToggle }: {
   systems: SystemSummary[];
   matters: MatterSummary[];
   license: LicenseStatus;
@@ -210,6 +210,9 @@ function WorkspaceSidebar({ systems, matters, license, selectedSystemId, selecte
   activePage: AppPage;
   onNavigate: (page: AppPage, systemId?: string) => void;
   onMatterSelect: (matter: MatterSummary) => void;
+  collapsed:boolean;
+  toggling:boolean;
+  onToggle:()=>void;
 }) {
   const [expandedDepartments, setExpandedDepartments] = useState<Record<string, boolean>>({});
   const [expandedSystems, setExpandedSystems] = useState<Record<string, boolean>>({});
@@ -225,19 +228,20 @@ function WorkspaceSidebar({ systems, matters, license, selectedSystemId, selecte
       else groups.push({ id, name: matter.departmentName ?? '其他', matters: [matter] });
       return groups;
     }, []);
-  return <aside className="sidebar">
-    <div className="brand"><BrandMark /><div><strong>数据融合助手</strong><span>本地业务工作台</span></div></div>
-    <nav aria-label="主导航">
-      {access.hasSystems && <><button className={`nav-item ${activePage === 'home' ? 'active' : ''}`} aria-current={activePage === 'home' ? 'page' : undefined} onClick={() => onNavigate('home')}><AppIcon name="home" /><span>工作台</span></button>
+  return <aside className={`sidebar${collapsed?' is-collapsed':''}`} aria-label="侧边导航">
+    <div className="sidebar-header"><div className="brand"><BrandMark /><div className="brand-copy"><strong>数据融合助手</strong><span>本地业务工作台</span></div></div>
+      <button className="sidebar-toggle" type="button" disabled={toggling} aria-label={collapsed?'展开导航':'收起导航'} title={collapsed?'展开导航':'收起导航'} aria-expanded={!collapsed} aria-controls="workspace-navigation" onClick={onToggle}><AppIcon name={collapsed?'sidebar-expand':'sidebar-collapse'} size={21}/></button></div>
+    <nav id="workspace-navigation" aria-label="主导航">
+      {access.hasSystems && <><button className={`nav-item ${activePage === 'home' ? 'active' : ''}`} aria-label="工作台" title="工作台" aria-current={activePage === 'home' ? 'page' : undefined} onClick={() => onNavigate('home')}><AppIcon name="home" /><span className="nav-label">工作台</span></button>
       <div className="nav-title">业务系统</div></>}
       {systems.map((system) => {
         const expanded = Boolean(expandedSystems[system.id]) && system.id === selectedSystemId && activePage === 'workspace';
         return <div key={system.id} className="system-nav-group">
-          <button className={`nav-item system-nav-toggle ${system.id === selectedSystemId && activePage === 'workspace' ? 'active' : ''}`} aria-expanded={expanded} onClick={() => {
+          <button className={`nav-item system-nav-toggle ${system.id === selectedSystemId && activePage === 'workspace' ? 'active' : ''}`} aria-expanded={!collapsed&&expanded} aria-current={system.id===selectedSystemId&&activePage==='workspace'?'page':undefined} onClick={() => {
             setExpandedSystems((current) => ({ ...current, [system.id]: system.id !== selectedSystemId || !expanded }));
             onNavigate('workspace', system.id);
           }} title={system.name} aria-label={system.name}><SystemIcon id={system.id} /><span className="nav-label">{shortSystemName(system.id, system.name)}</span><AppIcon name="chevron" size={13} style={{ transform: expanded ? 'rotate(90deg)' : undefined }} /></button>
-          {expanded && system.id === selectedSystemId && activePage === 'workspace' && (hasDepartmentNavigation
+          {!collapsed && expanded && system.id === selectedSystemId && activePage === 'workspace' && (hasDepartmentNavigation
             ? <div className="department-subnav">{departments.map((group) => {
               const key = `${system.id}/${group.id}`;
               const open = Boolean(expandedDepartments[key]);
@@ -252,12 +256,12 @@ function WorkspaceSidebar({ systems, matters, license, selectedSystemId, selecte
         </div>;
       })}
       {access.hasHealthTool && <><div className="nav-title">工具</div>
-      <button className={`nav-item ${activePage === 'tools' ? 'active' : ''}`} aria-current={activePage === 'tools' ? 'page' : undefined} onClick={() => onNavigate('tools')}><AppIcon name="document" /><span>卫健局双公示工具</span></button></>}
+      <button className={`nav-item ${activePage === 'tools' ? 'active' : ''}`} aria-label="卫健局双公示工具" title="卫健局双公示工具" aria-current={activePage === 'tools' ? 'page' : undefined} onClick={() => onNavigate('tools')}><AppIcon name="document" /><span className="nav-label">卫健局双公示工具</span></button></>}
       <div className="nav-title">平台管理</div>
-      {access.canOpenPage('systems') && <button className={`nav-item ${activePage === 'systems' ? 'active' : ''}`} aria-current={activePage === 'systems' ? 'page' : undefined} onClick={() => onNavigate('systems')}><AppIcon name="components" /><span>组件管理</span></button>}
-      <button className={`nav-item ${activePage === 'settings' ? 'active' : ''}`} aria-current={activePage === 'settings' ? 'page' : undefined} onClick={() => onNavigate('settings')}><AppIcon name="settings" /><span>设置</span></button>
+      {access.canOpenPage('systems') && <button className={`nav-item ${activePage === 'systems' ? 'active' : ''}`} aria-label="组件管理" title="组件管理" aria-current={activePage === 'systems' ? 'page' : undefined} onClick={() => onNavigate('systems')}><AppIcon name="components" /><span className="nav-label">组件管理</span></button>}
+      <button className={`nav-item ${activePage === 'settings' ? 'active' : ''}`} aria-label="设置" title="设置" aria-current={activePage === 'settings' ? 'page' : undefined} onClick={() => onNavigate('settings')}><AppIcon name="settings" /><span className="nav-label">设置</span></button>
     </nav>
-    <div className="local-note"><AppIcon name="shield" size={15} />{systems.some(system => system.workspaceMode === 'detail-ledger') ? '支持本地留存与后台推送' : '业务数据仅保存在本机'}</div>
+    <div className="local-note" title="业务数据留存在本机" aria-label="业务数据留存在本机"><AppIcon name="shield" size={15} /><span className="local-note-text">业务数据留存在本机</span></div>
   </aside>;
 }
 
@@ -285,6 +289,23 @@ function Workspace({ license, onLicenseChanged }: { license: LicenseStatus; onLi
   const [queryMessage, setQueryMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
+  const [sidebarCollapsed,setSidebarCollapsed]=useState(()=>{try{return localStorage.getItem('fusion.sidebar.collapsed')==='1';}catch{return false;}});
+  const [sidebarToggling,setSidebarToggling]=useState(false);
+  const sidebarToggleLock=useRef(false);
+  useLayoutEffect(()=>{
+    void window.desktopApi.systems.setSidebarCollapsed?.(sidebarCollapsed).catch(()=>setMessage('导航布局暂时无法同步，请重新切换导航'));
+  },[]);
+  const toggleSidebar=async()=>{
+    if(sidebarToggleLock.current)return;
+    sidebarToggleLock.current=true;setSidebarToggling(true);
+    const next=!sidebarCollapsed;
+    try{
+      await window.desktopApi.systems.setSidebarCollapsed?.(next);
+      setSidebarCollapsed(next);
+      try{localStorage.setItem('fusion.sidebar.collapsed',next?'1':'0');}catch{/* Layout remains usable when browser storage is unavailable. */}
+    }catch{setMessage('导航暂时无法调整，请稍后重试');}
+    finally{sidebarToggleLock.current=false;setSidebarToggling(false);}
+  };
   const [syncPreview, setSyncPreview] = useState<SyncPreview | null>(null);
   const [requestedPage, setActivePage] = useState<AppPage>(access.defaultPage);
   const activePage = access.resolvePage(requestedPage);
@@ -622,7 +643,7 @@ function Workspace({ license, onLicenseChanged }: { license: LicenseStatus; onLi
 
   return (
     <div className="app-shell">
-      <WorkspaceSidebar systems={systems} matters={matterSystemId === selectedSystemId ? matters.filter(matter => access.canOpenMatter(selectedSystemId, matter.id)) : []} license={license} selectedSystemId={selectedSystemId} selectedMatterId={selectedMatterId} activePage={activePage} onNavigate={(page, id) => { void navigateFromLogin(page, id); }} onMatterSelect={(matter) => { void activateSourceTab(null); selectMatter(matter); }} />
+      <WorkspaceSidebar collapsed={sidebarCollapsed} toggling={sidebarToggling} onToggle={()=>{void toggleSidebar();}} systems={systems} matters={matterSystemId === selectedSystemId ? matters.filter(matter => access.canOpenMatter(selectedSystemId, matter.id)) : []} license={license} selectedSystemId={selectedSystemId} selectedMatterId={selectedMatterId} activePage={activePage} onNavigate={(page, id) => { void navigateFromLogin(page, id); }} onMatterSelect={(matter) => { void activateSourceTab(null); selectMatter(matter); }} />
 
       <section className="workspace-pane">
         <div className="browser-tabbar" role="tablist" aria-label="工作区和原系统">

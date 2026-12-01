@@ -89,6 +89,7 @@ export const IPC_CHANNELS = {
   publicationOpen: 'publication:open',
   systemLoginClose: 'system:login-close',
   systemTabs: 'system:tabs',
+  sidebarCollapsed: 'workspace:sidebar-collapsed',
   systemTabActivate: 'system:tab-activate',
   systemTabsChanged: 'system:tabs-changed',
   systemLoginReload: 'system:login-reload',

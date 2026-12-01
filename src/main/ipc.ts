@@ -547,6 +547,11 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
     trusted(event);
     return loginTabController.state();
   });
+  handle(IPC_CHANNELS.sidebarCollapsed,(event,collapsed:unknown)=>{
+    trusted(event);
+    if(typeof collapsed!=='boolean')throw new Error('导航布局参数无效');
+    loginTabController.setSidebarCollapsed(collapsed);
+  });
 
   handle(IPC_CHANNELS.systemTabActivate, async (event, systemId: unknown) => {
     trusted(event);

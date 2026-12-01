@@ -82,6 +82,7 @@ async function run() {
       case 'close': controller.close(id); break;
       case 'back': return controller.back(id);
       case 'reload': controller.reload(id); return true;
+      case 'sidebar': controller.setSidebarCollapsed(id as unknown as boolean); return;
     }
     return controller.state();
   });
@@ -175,6 +176,19 @@ async function run() {
   assert.equal(await dom('document.querySelector(".sidebar").getBoundingClientRect().width'), 220);
   assert.equal(await dom('document.querySelector(".browser-remote-stage").getBoundingClientRect().top'), 104);
   assert.equal(await dom('document.querySelector(".browser-tabbar").scrollWidth <= document.querySelector(".browser-tabbar").clientWidth'), true);
+  const activeView=Number(process.versions.electron.split('.')[0])>=30
+    ? main.contentView.children.find((view:any)=>view.webContents?.id===practitioner.id)
+    : main.getBrowserViews().find(view=>view.webContents.id===practitioner.id);
+  assert(activeView,'active native source view');
+  await click('.sidebar-toggle');
+  await until(()=>dom('document.querySelector(".sidebar").getBoundingClientRect().width===72'),'collapsed sidebar');
+  assert.deepEqual(activeView.getBounds(),{x:72,y:104,width:1108,height:616});
+  assert.equal(await dom('document.querySelector(".browser-remote-stage").getBoundingClientRect().left'),72);
+  assert.equal(await practitioner.executeJavaScript('sessionStorage.getItem("fixture-session")'),'retained');
+  await click('.sidebar-toggle');
+  await until(()=>dom('document.querySelector(".sidebar").getBoundingClientRect().width===220'),'expanded sidebar');
+  assert.deepEqual(activeView.getBounds(),{x:220,y:104,width:960,height:616});
+  assert.equal(await gov.executeJavaScript('document.querySelector("#record-filter").value'),'保留查询条件');
   await dom('window.desktopApi.systems.closeLogin("market-access")');
   assert.equal(controller.currentSystemId(), 'transport-practitioner');
   assert.equal(controller.state().tabs.length, 4);

@@ -4,7 +4,7 @@ import { registerIpcHandlers } from './ipc';
 
 const f = vi.hoisted(() => ({
   handlers: new Map<string, (...args: any[]) => Promise<unknown>>(),
-  taskPage: vi.fn(), cancelTask: vi.fn(), requireLicense: vi.fn(), query: vi.fn(), run: vi.fn(),
+  taskPage: vi.fn(), cancelTask: vi.fn(), requireLicense: vi.fn(), query: vi.fn(), run: vi.fn(), sidebar:vi.fn(),
 }));
 vi.mock('electron', () => ({ BrowserWindow: class {}, session: {},
   ipcMain: { handle: (key: string, handler: (...args: any[]) => Promise<unknown>) => f.handlers.set(key, handler) },
@@ -13,6 +13,7 @@ vi.mock('./runtime', () => ({ appRuntime: {
   taskPage: f.taskPage, cancelTask: f.cancelTask, requireLicense: f.requireLicense, tasks: { run: f.run },
   plugins: { get: () => ({ name: '原系统', matters: [{ id: 'item', query: f.query, querySchema: [] }] }) },
 } }));
+vi.mock('./login-tab',()=>({loginTabController:{setSidebarCollapsed:f.sidebar}}));
 
 const frame = {}, event = { sender: { id: 9, mainFrame: frame }, senderFrame: frame };
 beforeEach(() => {
@@ -37,6 +38,12 @@ it('rejects untrusted senders and caller-controlled access scopes before reading
     await expect(read(event, query)).rejects.toThrow();
   }
   expect(f.taskPage).not.toHaveBeenCalled();
+});
+it('only accepts boolean sidebar layout from the trusted main frame',async()=>{
+  const layout=f.handlers.get(IPC_CHANNELS.sidebarCollapsed)!;
+  await expect(layout({...event,senderFrame:{}},true)).rejects.toThrow('非受信');
+  for(const invalid of ['true',1,{},null])await expect(layout(event,invalid)).rejects.toThrow('布局参数');
+  expect(f.sidebar).not.toHaveBeenCalled();await layout(event,true);expect(f.sidebar).toHaveBeenCalledExactlyOnceWith(true);
 });
 
 it('rechecks the license before a queued remote query reaches the source system', async () => {

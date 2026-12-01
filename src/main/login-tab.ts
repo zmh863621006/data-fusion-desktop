@@ -38,6 +38,12 @@ export class LoginTabController {
   private sessionTimer?: ReturnType<typeof setInterval>;
   private sessionObserver?: (state: SessionState) => void;
   private readonly resizeListener = () => this.resize();
+  private sidebarCollapsed = false;
+
+  setSidebarCollapsed(collapsed:boolean):void {
+    this.sidebarCollapsed=collapsed;
+    this.resize();
+  }
 
   state(): SourceTabsState {
     return { tabs: [...this.tabs.values()].map(({ summary }) => ({ ...summary })), activeSystemId: this.activeSystemId };
@@ -504,7 +510,7 @@ export class LoginTabController {
   private resize(): void {
     if (!this.window || !this.activeSystemId || this.window.isDestroyed()) return;
     const [width, height] = this.window.getContentSize();
-    const sidebarWidth = width <= 1_250 ? 220 : 260;
+    const sidebarWidth = this.sidebarCollapsed ? 72 : width <= 1_250 ? 220 : 260;
     this.requireTab(this.activeSystemId).view.setBounds({
       x: sidebarWidth, y: BROWSER_CHROME_HEIGHT,
       width: Math.max(0, width - sidebarWidth), height: Math.max(0, height - BROWSER_CHROME_HEIGHT),

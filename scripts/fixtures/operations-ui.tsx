@@ -6,7 +6,7 @@ import { EQUIPMENT_SYSTEM_ID, USE_REGISTRATION } from '../../src/plugins/guangdo
 import { ONE_WINDOW_SYSTEM_ID, ONE_WINDOW_MATTERS } from '../../src/plugins/shenzhen-one-window/catalog';
 import '../../src/renderer/src/styles.css';
 
-const now = Date.now(), fixture = { calls: [] as string[], resumed: [] as string[], failDiagnostics: false };
+const now = Date.now(), fixture = { calls: [] as string[], resumed: [] as string[], failDiagnostics: false,failSidebar:false };
 (window as any).operationsFixture = fixture;
 const count = (method: string) => fixture.calls.push(method);
 const originalTabs = { tabs: [], activeSystemId: null };
@@ -37,7 +37,7 @@ const api = {
   startup: { ready: async () => true, failed: async () => {} },
   license: { status: async () => license(), refresh: async () => license(), copyIdentifier: async () => {} },
   components: { list: async () => systemRows.map(row => ({ ...row, kind: 'system', authorized: true })) },
-  systems: { list: async () => systemRows.map(row => ({ ...row, session: session(row.id) })), session: async (id: string) => session(id), tabs: async () => originalTabs, activateTab: async () => originalTabs, onTabsChanged: () => () => {}, onSessionChanged: () => () => {}, login: forbid },
+  systems: {setSidebarCollapsed:async()=>{count('systems.setSidebarCollapsed');if(fixture.failSidebar)throw new Error('fixture layout unavailable');}, list: async () => systemRows.map(row => ({ ...row, session: session(row.id) })), session: async (id: string) => session(id), tabs: async () => originalTabs, activateTab: async () => originalTabs, onTabsChanged: () => () => {}, onSessionChanged: () => () => {}, login: forbid },
   matters: { list: async (id: string) => [id === EQUIPMENT_SYSTEM_ID ? equipmentMatter : windowMatter], run: forbid, query: forbid, runBatch: forbid },
   tasks: { list: async () => tasks, page: async ({ systemId, matterId }: any) => { const rows = tasks.filter(row => row.systemId === systemId && row.matterId === matterId); return { rows, total: rows.length }; }, cancel: forbid,
     resume: async (id: string) => { count('tasks.resume'); fixture.resumed.push(id); return { taskId: 'fixture-resumed-0004' }; } },

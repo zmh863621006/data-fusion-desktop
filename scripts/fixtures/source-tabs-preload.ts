@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('desktopApi', {
   updates: { state: async () => ({status:'disabled',currentVersion:'0.0.0',automatic:false,installMode:'manual',message:''}), onChanged: () => () => {} },
   components: { list: () => invoke('components') },
   systems: {
+    setSidebarCollapsed:(collapsed:boolean)=>invoke('sidebar',collapsed),
     list: () => invoke('systems'), session: (id: string, force = false) => invoke('session', id, force),
     tabs: () => invoke('tabs'), login: (id: string) => invoke('login', id),
     activateTab: (id: string | null) => invoke('activate', id), closeLogin: (id: string) => invoke('close', id),
