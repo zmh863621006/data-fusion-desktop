@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ExcelJS from 'exceljs';
@@ -100,8 +101,10 @@ describe('one-window local collection and direct-upload lifecycle', () => {
     const input = upload.mock.calls[0][0];
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(input.bytes as unknown as ExcelJS.Buffer);
-    expect(workbook.getWorksheet('办件总览')!.rowCount).toBe(504);
-    expect(workbook.getWorksheet('办件总览')!.getCell('A504').value).toBe('SYNTHETIC-00502');
+    expect(workbook.worksheets.map(sheet => sheet.name)).toEqual(['导入数据', '字段说明']);
+    expect(workbook.getWorksheet('导入数据')!.rowCount).toBe(504);
+    expect(workbook.getWorksheet('导入数据')!.getCell('B504').value).toBe('SYNTHETIC-00502');
+    expect(workbook.getWorksheet('导入数据')!.getCell('AA504').value).toBe('2026-11-24 09:00:00');
     expect((await service.records(matterId, { batchId: task.id, pageSize: 500 })).rows).toHaveLength(500);
     expect((await service.records(matterId, { batchId: task.id, page: 2, pageSize: 500 })).rows).toHaveLength(3);
     expect((await platformStore.taskRowsForExport(task.id))).toHaveLength(503);
@@ -136,8 +139,26 @@ describe('one-window local collection and direct-upload lifecycle', () => {
     expect(upload).toHaveBeenCalledTimes(1);
   });
 
+  it('preserves a saved legacy workbook on retry after the template upgrade', async () => {
+    upload.mockRejectedValueOnce(new Error('测试上传失败'));
+    const task = await service.run(matterId, filters);
+    const batch = (await service.state(matterId)).batches[0];
+    const legacy = await workbooks.createOneWindowWorkbook(rows, { collectedAt: now });
+    await writeFile(batch.filePath, legacy);
+    await database.run('UPDATE one_window_batches SET sha256=? WHERE task_id=?',
+      [createHash('sha256').update(legacy).digest('hex'), task.id]);
+    await service.stop(); await database.close(); await open();
+    now += 86_400_000;
+    await service.retry(task.id);
+    expect(upload.mock.calls[1][0].bytes).toEqual(legacy);
+    expect(query).toHaveBeenCalledTimes(1);
+    const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(upload.mock.calls[1][0].bytes as ExcelJS.Buffer);
+    expect(workbook.worksheets[0].name).toBe('办件总览');
+    expect((await service.state(matterId)).batches[0].uploadStatus).toBe('uploaded');
+  });
+
   it('pauses revoked workbook permissions without starving later batches and recovers after restart', async () => {
-    const secondMatter = 'tree-removal-approval';
+    const secondMatter = 'storefront-signboard-filing';
     const twoMatters = plugin();
     twoMatters.matters.push({ ...twoMatters.matters[0], id: secondMatter, name: '测试第二事项' });
     await service.stop(); await database.close(); await open({ plugin: twoMatters });

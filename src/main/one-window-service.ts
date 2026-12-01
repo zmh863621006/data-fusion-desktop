@@ -289,7 +289,7 @@ export class OneWindowService {
         const records = await platformStore.taskRowsForExport(taskId);
         if (records.length !== batch.total) throw new Error('本地批次数据不完整');
         bytes = await createOneWindowWorkbook(records.map(row => row.data), {
-          businessName: this.matter(batch.matter_id).name, batchId: taskId, collectedAt: batch.created_at,
+          matterId: batch.matter_id, businessName: this.matter(batch.matter_id).name, batchId: taskId, collectedAt: batch.created_at,
         });
         controller.signal.throwIfAborted();
         let path = join(root, batch.file_name);

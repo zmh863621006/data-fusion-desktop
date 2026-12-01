@@ -1,6 +1,8 @@
 import ExcelJS from 'exceljs';
+import { createOneWindowImportWorkbook, isOneWindowImportMatter } from './import-workbook';
 
 export interface OneWindowWorkbookOptions {
+  matterId?: string;
   businessName?: string;
   batchId?: string;
   collectedAt?: number;
@@ -152,6 +154,10 @@ export function oneWindowWorkbookFilename(options: OneWindowWorkbookOptions = {}
 
 /** Exports structured business details and a chunked JSON copy that can be reconstructed exactly. */
 export async function createOneWindowWorkbook(records: readonly object[], options: OneWindowWorkbookOptions = {}): Promise<Buffer> {
+  if (options.matterId) {
+    if (!isOneWindowImportMatter(options.matterId)) throw new Error('当前事项没有对应推送模板');
+    return createOneWindowImportWorkbook(records, { matterId: options.matterId, collectedAt: options.collectedAt ?? Date.now() });
+  }
   const workbook = new ExcelJS.Workbook();
   workbook.creator = '数据融合助手';
   const generatedAt = options.collectedAt ?? Date.now();

@@ -1,0 +1,1443 @@
+{
+  "version": "1.0",
+  "dataSheet": "导入数据",
+  "maxFileBytes": 52428800,
+  "templates": {
+    "storefront-signboard-filing": {
+      "name": "门楣招牌备案",
+      "sourceFile": "门楣招牌备案_导入模板_v1.xlsx",
+      "sha256": "0f2247857736d8820ba7b19bad9f387f0d63eb18b3d3ddf0ce1ff78448c03f1c",
+      "fields": [
+        {
+          "order": 1,
+          "header": "申请日期",
+          "jsonField": "applyDate",
+          "required": false,
+          "format": "yyyy-MM-dd"
+        },
+        {
+          "order": 2,
+          "header": "申请编号",
+          "jsonField": "applyNo",
+          "required": true,
+          "maxLength": 64
+        },
+        {
+          "order": 3,
+          "header": "备案情况",
+          "jsonField": "filingStatus",
+          "required": false,
+          "maxLength": 32
+        },
+        {
+          "order": 4,
+          "header": "办结时间",
+          "jsonField": "finishTime",
+          "required": false,
+          "format": "yyyy-MM-dd HH:mm:ss"
+        },
+        {
+          "order": 5,
+          "header": "备案编号",
+          "jsonField": "filingNo",
+          "required": false,
+          "maxLength": 64
+        },
+        {
+          "order": 6,
+          "header": "经营者（安全责任人）",
+          "jsonField": "operatorName",
+          "required": false,
+          "maxLength": 100
+        },
+        {
+          "order": 7,
+          "header": "营业执照注册号",
+          "jsonField": "licenseRegNo",
+          "required": false,
+          "maxLength": 50
+        },
+        {
+          "order": 8,
+          "header": "营业执照类别",
+          "jsonField": "licenseType",
+          "required": false,
+          "maxLength": 50
+        },
+        {
+          "order": 9,
+          "header": "手机号码",
+          "jsonField": "mobile",
+          "required": false,
+          "maxLength": 20
+        },
+        {
+          "order": 10,
+          "header": "证件类型",
+          "jsonField": "idType",
+          "required": false,
+          "maxLength": 20
+        },
+        {
+          "order": 11,
+          "header": "证件号码",
+          "jsonField": "idNo",
+          "required": false,
+          "maxLength": 50
+        },
+        {
+          "order": 12,
+          "header": "区",
+          "jsonField": "districtName",
+          "required": false,
+          "maxLength": 50
+        },
+        {
+          "order": 13,
+          "header": "街道",
+          "jsonField": "streetName",
+          "required": false,
+          "maxLength": 50
+        },
+        {
+          "order": 14,
+          "header": "社区",
+          "jsonField": "communityName",
+          "required": false,
+          "maxLength": 50
+        },
+        {
+          "order": 15,
+          "header": "详细地址",
+          "jsonField": "detailAddress",
+          "required": false,
+          "maxLength": 255
+        },
+        {
+          "order": 16,
+          "header": "是否影响消防安全",
+          "jsonField": "isFireSafety",
+          "required": false
+        },
+        {
+          "order": 17,
+          "header": "招牌长度(m)",
+          "jsonField": "signLength",
+          "required": false,
+          "minimum": 0,
+          "maximum": 999999.99,
+          "scale": 2
+        },
+        {
+          "order": 18,
+          "header": "招牌宽度(m)",
+          "jsonField": "signWidth",
+          "required": false,
+          "minimum": 0,
+          "maximum": 999999.99,
+          "scale": 2
+        },
+        {
+          "order": 19,
+          "header": "招牌厚度(m)",
+          "jsonField": "signThickness",
+          "required": false,
+          "minimum": 0,
+          "maximum": 999999.99,
+          "scale": 2
+        },
+        {
+          "order": 20,
+          "header": "底板材质",
+          "jsonField": "baseMaterial",
+          "required": false,
+          "maxLength": 100
+        },
+        {
+          "order": 21,
+          "header": "统一社会信用代码",
+          "jsonField": "creditCode",
+          "required": false,
+          "maxLength": 18
+        },
+        {
+          "order": 22,
+          "header": "商事主体名称",
+          "jsonField": "entityName",
+          "required": false,
+          "maxLength": 200
+        },
+        {
+          "order": 23,
+          "header": "商事主体经营者",
+          "jsonField": "entityOperatorName",
+          "required": false,
+          "maxLength": 100
+        },
+        {
+          "order": 24,
+          "header": "商事主体注册号",
+          "jsonField": "entityRegNo",
+          "required": false,
+          "maxLength": 50
+        },
+        {
+          "order": 25,
+          "header": "成立日期",
+          "jsonField": "establishDate",
+          "required": false,
+          "format": "yyyy-MM-dd"
+        },
+        {
+          "order": 26,
+          "header": "经营场所",
+          "jsonField": "businessPlace",
+          "required": false,
+          "maxLength": 255
+        },
+        {
+          "order": 27,
+          "header": "数据批次时间",
+          "jsonField": "dataBatchTime",
+          "required": true,
+          "format": "yyyy-MM-dd HH:mm:ss"
+        }
+      ],
+      "dataStyles": [
+        {
+          "numFmt": "yyyy-mm-dd",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "yyyy-mm-dd hh:mm:ss",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "0",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "0.00",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "right",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "0.00",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "right",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "0.00",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "right",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "yyyy-mm-dd",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "yyyy-mm-dd hh:mm:ss",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        }
+      ],
+      "dataRowHeight": 24,
+      "templateBase64": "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"
+    },
+    "outdoor-advertising-approval": {
+      "name": "大型户外广告审批",
+      "sourceFile": "大型户外广告审批_导入模板_v1.xlsx",
+      "sha256": "c538cc550f49f343d0c5a90b660ec7db744c834e90c9077021166d789cc4b691",
+      "fields": [
+        {
+          "order": 1,
+          "header": "申请日期",
+          "jsonField": "applyDate",
+          "required": false,
+          "format": "yyyy-MM-dd"
+        },
+        {
+          "order": 2,
+          "header": "申请编号",
+          "jsonField": "applyNo",
+          "required": true,
+          "maxLength": 64
+        },
+        {
+          "order": 3,
+          "header": "审批情况",
+          "jsonField": "approvalStatus",
+          "required": false,
+          "maxLength": 32
+        },
+        {
+          "order": 4,
+          "header": "办结时间",
+          "jsonField": "finishTime",
+          "required": false,
+          "format": "yyyy-MM-dd HH:mm:ss"
+        },
+        {
+          "order": 5,
+          "header": "审批编号",
+          "jsonField": "approvalNo",
+          "required": false,
+          "maxLength": 64
+        },
+        {
+          "order": 6,
+          "header": "经营者（安全责任人）",
+          "jsonField": "operatorName",
+          "required": false,
+          "maxLength": 100
+        },
+        {
+          "order": 7,
+          "header": "营业执照注册号",
+          "jsonField": "licenseRegNo",
+          "required": false,
+          "maxLength": 50
+        },
+        {
+          "order": 8,
+          "header": "营业执照类别",
+          "jsonField": "licenseType",
+          "required": false,
+          "maxLength": 50
+        },
+        {
+          "order": 9,
+          "header": "手机号码",
+          "jsonField": "mobile",
+          "required": false,
+          "maxLength": 20
+        },
+        {
+          "order": 10,
+          "header": "证件类型",
+          "jsonField": "idType",
+          "required": false,
+          "maxLength": 20
+        },
+        {
+          "order": 11,
+          "header": "证件号码",
+          "jsonField": "idNo",
+          "required": false,
+          "maxLength": 50
+        },
+        {
+          "order": 12,
+          "header": "区",
+          "jsonField": "districtName",
+          "required": false,
+          "maxLength": 50
+        },
+        {
+          "order": 13,
+          "header": "街道",
+          "jsonField": "streetName",
+          "required": false,
+          "maxLength": 50
+        },
+        {
+          "order": 14,
+          "header": "社区",
+          "jsonField": "communityName",
+          "required": false,
+          "maxLength": 50
+        },
+        {
+          "order": 15,
+          "header": "详细地址",
+          "jsonField": "detailAddress",
+          "required": false,
+          "maxLength": 255
+        },
+        {
+          "order": 16,
+          "header": "是否影响消防安全",
+          "jsonField": "isFireSafety",
+          "required": false
+        },
+        {
+          "order": 17,
+          "header": "广告设施长度(m)",
+          "jsonField": "adLength",
+          "required": false,
+          "minimum": 0,
+          "maximum": 999999.99,
+          "scale": 2
+        },
+        {
+          "order": 18,
+          "header": "广告设施宽度(m)",
+          "jsonField": "adWidth",
+          "required": false,
+          "minimum": 0,
+          "maximum": 999999.99,
+          "scale": 2
+        },
+        {
+          "order": 19,
+          "header": "广告设施厚度(m)",
+          "jsonField": "adThickness",
+          "required": false,
+          "minimum": 0,
+          "maximum": 999999.99,
+          "scale": 2
+        },
+        {
+          "order": 20,
+          "header": "底板材质",
+          "jsonField": "baseMaterial",
+          "required": false,
+          "maxLength": 100
+        },
+        {
+          "order": 21,
+          "header": "统一社会信用代码",
+          "jsonField": "creditCode",
+          "required": false,
+          "maxLength": 18
+        },
+        {
+          "order": 22,
+          "header": "商事主体名称",
+          "jsonField": "entityName",
+          "required": false,
+          "maxLength": 200
+        },
+        {
+          "order": 23,
+          "header": "商事主体经营者",
+          "jsonField": "entityOperatorName",
+          "required": false,
+          "maxLength": 100
+        },
+        {
+          "order": 24,
+          "header": "商事主体注册号",
+          "jsonField": "entityRegNo",
+          "required": false,
+          "maxLength": 50
+        },
+        {
+          "order": 25,
+          "header": "成立日期",
+          "jsonField": "establishDate",
+          "required": false,
+          "format": "yyyy-MM-dd"
+        },
+        {
+          "order": 26,
+          "header": "经营场所",
+          "jsonField": "businessPlace",
+          "required": false,
+          "maxLength": 255
+        },
+        {
+          "order": 27,
+          "header": "数据批次时间",
+          "jsonField": "dataBatchTime",
+          "required": true,
+          "format": "yyyy-MM-dd HH:mm:ss"
+        }
+      ],
+      "dataStyles": [
+        {
+          "numFmt": "yyyy-mm-dd",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "yyyy-mm-dd hh:mm:ss",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "0",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "0.00",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "right",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "0.00",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "right",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "0.00",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "right",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "yyyy-mm-dd",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "@",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        },
+        {
+          "numFmt": "yyyy-mm-dd hh:mm:ss",
+          "font": {
+            "size": 11,
+            "color": {
+              "argb": "FF1D1D1F"
+            },
+            "name": "Microsoft YaHei"
+          },
+          "border": {},
+          "fill": {
+            "type": "pattern",
+            "pattern": "none"
+          },
+          "alignment": {
+            "horizontal": "left",
+            "vertical": "middle"
+          }
+        }
+      ],
+      "dataRowHeight": 24,
+      "templateBase64": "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"
+    }
+  }
+}
