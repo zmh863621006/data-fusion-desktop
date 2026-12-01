@@ -61,6 +61,15 @@ test('Huizhou base identity is fixed in its trusted shell without changing the f
   assert.deepEqual(await readFile(payload.file), before); assert.deepEqual(await readFile(join(huizhou.resourceDirectory, 'business/builtin.asar')), before);
   await assert.rejects(stageBusinessShell({ projectRoot: root, payload: payload.receipt, deployment: 'renderer-selected-profile' }), /deployment identity/);
 });
+test('an explicit internal build pins its marker, separate feed and separate artifact output', async t => {
+ const root=await fixture(t),stable=await buildBusinessPayload(options(root)),internal=await buildBusinessPayload({...options(root),channel:'internal'});
+ assert.notEqual(internal.file,stable.file);assert.equal(internal.metadata.channel,'internal');assert.equal(stable.metadata.channel,undefined);
+ const stage=await stageBusinessShell({projectRoot:root,payload:internal.receipt,channel:'internal'});
+ const shell=JSON.parse(await readFile(join(stage.appDirectory,'shell.json'),'utf8'));
+ assert.equal(shell.channel,'internal');assert(shell.feedBase.endsWith('/channels/internal/'));
+ await assert.rejects(stageBusinessShell({projectRoot:root,payload:internal.receipt,channel:'stable'}),/channels differ/);
+ await assert.rejects(stageBusinessShell({projectRoot:root,payload:stable.receipt,feedBase:shell.feedBase}),/Stable builds/);
+});
 
 test('archive preparation waits for the returned writer to finish before measuring or hashing its bytes', async t => {
   const root = await fixture(t), path = join(root, 'delayed.asar'), bytes = Buffer.from('delayed final archive bytes');

@@ -68,7 +68,7 @@ p { line-height: 1.75; }
 .status-chip.ready, .status-chip.completed { color: var(--green); background: var(--green-soft); }
 .status-chip.error, .status-chip.failed { color: var(--red); background: var(--red-soft); }
 .status-chip.running, .pill { color: var(--accent-hover); background: var(--accent-soft); }
-.status-chip.warning, .status-chip.queued { color: var(--amber); background: var(--amber-soft); }
+.status-chip.warning, .status-chip.queued, .status-chip.paused { color: var(--amber); background: var(--amber-soft); }
 .message, .inline-error, .snapshot-notice, .diagnostics-notice { padding: 12px 14px; border: 1px solid #d8e8ff; border-radius: 9px; color: #275a91; background: #f1f7ff; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 .message { margin: 0 22px 20px; }
 .page-message { margin: 0 0 20px; }

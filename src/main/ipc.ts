@@ -38,6 +38,7 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
   };
   businessOperation?: <T>(operation: () => Promise<T>) => Promise<T>;
   hrssDashboard?: { contentsId(): number | undefined; open(): void; close(): void };
+  restartForRestore?: () => Promise<void>;
 } = {}): void {
   unsubscribeRecordChanges?.();
   unsubscribeRecordChanges = appRuntime.onRecordsChanged?.(scope => {
@@ -63,6 +64,7 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
     IPC_CHANNELS.housingBindingCancel, IPC_CHANNELS.housingBindingTemplate,
     IPC_CHANNELS.rentalIntakeImport, IPC_CHANNELS.rentalIntakeCreate, IPC_CHANNELS.rentalIntakeCancel,
     IPC_CHANNELS.rentalIntakeContinue, IPC_CHANNELS.rentalIntakeReconcile,
+    IPC_CHANNELS.rentalDraftRestore, IPC_CHANNELS.rentalDraftSave, IPC_CHANNELS.rentalDraftClear,
     IPC_CHANNELS.returnUploadRetry,
     IPC_CHANNELS.oneWindowRun, IPC_CHANNELS.oneWindowRetry, IPC_CHANNELS.oneWindowSavePlan,
     IPC_CHANNELS.licenseActivate, IPC_CHANNELS.licenseImport, IPC_CHANNELS.licenseDeactivate, IPC_CHANNELS.licenseRefresh,
@@ -71,6 +73,7 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
     IPC_CHANNELS.recordUpdate, IPC_CHANNELS.recordsExport, IPC_CHANNELS.settingsUpdate, IPC_CHANNELS.credentialsSave,
     IPC_CHANNELS.systemLogin, IPC_CHANNELS.publicationOpen, IPC_CHANNELS.systemLoginClose, IPC_CHANNELS.systemLogout, IPC_CHANNELS.matterQuery,
     IPC_CHANNELS.matterRun, IPC_CHANNELS.matterRunBatch, IPC_CHANNELS.returnBatchCancelPending, IPC_CHANNELS.returnBatchRetryFailed, IPC_CHANNELS.syncPreview, IPC_CHANNELS.syncCommit,
+    IPC_CHANNELS.taskResume,
   ]);
   const handle = (channel: string, listener: (event: IpcMainInvokeEvent, ...args: any[]) => any) => {
     ipcMain.handle(channel, async (event, ...args) => {
@@ -85,6 +88,41 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
       throw new Error('拒绝来自非受信页面的调用');
     }
   };
+
+  const restorePreviews=new Map<string,import('../core/maintenance/types').RestorePreview>();
+  handle(IPC_CHANNELS.supportInspect,async event=>{trusted(event);return appRuntime.support().inspect();});
+  handle(IPC_CHANNELS.supportExport,async event=>{
+    trusted(event);const result=await dialog.showSaveDialog({title:'导出诊断包',defaultPath:`数据融合助手-诊断-${new Date().toISOString().slice(0,10)}.zip`,filters:[{name:'诊断包',extensions:['zip']}]});
+    if(result.canceled||!result.filePath)return null;return appRuntime.support().exportPackage(result.filePath);
+  });
+  handle(IPC_CHANNELS.maintenanceState,async event=>{trusted(event);return(await appRuntime.maintenance()).state();});
+  handle(IPC_CHANNELS.maintenanceBackup,async event=>{trusted(event);return(await appRuntime.maintenance()).backup();});
+  handle(IPC_CHANNELS.maintenanceAutomatic,async(event,enabled:unknown)=>{trusted(event);return(await appRuntime.maintenance()).setAutomatic(enabled);});
+  handle(IPC_CHANNELS.maintenanceExport,async(event,id:unknown)=>{
+    trusted(event);const value=parseIdentifier(id,'备份标识');const service=await appRuntime.maintenance();
+    const selected=await dialog.showSaveDialog({title:'导出可迁移备份',defaultPath:`业务资料备份-${new Date().toISOString().slice(0,10)}.dfbackup`,filters:[{name:'业务资料备份',extensions:['dfbackup']}]});
+    if(selected.canceled||!selected.filePath)return null;return service.exportBackup(value,selected.filePath);
+  });
+  handle(IPC_CHANNELS.maintenancePreviewRestore,async event=>{
+    trusted(event);const service=await appRuntime.maintenance();const selected=await dialog.showOpenDialog({title:'选择业务资料备份',properties:['openFile'],filters:[{name:'业务资料备份',extensions:['dfbackup']}]});
+    if(selected.canceled||!selected.filePaths.length)return null;const preview=await service.previewRestore(selected.filePaths[0]);
+    if(restorePreviews.size>4)restorePreviews.clear();restorePreviews.set(preview.id,preview);return preview;
+  });
+  handle(IPC_CHANNELS.maintenanceRestore,async(event,id:unknown)=>{
+    trusted(event);if(!options.restartForRestore)throw new Error('当前运行方式不能自动重启恢复');const key=parseIdentifier(id,'备份标识'),preview=restorePreviews.get(key);
+    if(!preview)throw new Error('请先选择备份并核对');
+    const answer=await dialog.showMessageBox({type:'question',title:'恢复业务资料',message:'确认用所选备份恢复本机资料？',
+      detail:`备份时间：${new Date(preview.createdAt).toLocaleString('zh-CN')}\n业务版本：${preview.version}\n台账记录：${preview.records} 条\n任务：${preview.tasks} 个\n原批次文件：${preview.exports} 份\n\n当前资料将先备份；应用随后重新启动。恢复的定时任务保持关闭，原系统登录和本机授权继续独立管理。`,buttons:['取消','备份当前资料并恢复'],defaultId:0,cancelId:0,noLink:true});
+    if(answer.response!==1)return;await appRuntime.stageDataRestore(key);restorePreviews.delete(key);await options.restartForRestore();
+  });
+  handle(IPC_CHANNELS.maintenanceArchive,async(event,days:unknown)=>{
+    trusted(event);if(typeof days!=='number'||!Number.isInteger(days)||days<30||days>3650)throw new Error('归档范围无效');
+    const result=await dialog.showMessageBox({type:'question',message:`备份并归档 ${days} 天以前的已结束任务快照？`,detail:'保留合并台账、人工修改、每项最近成功批次，以及上传和自动化办理记录。',buttons:['取消','备份并归档'],defaultId:0,cancelId:0,noLink:true});
+    if(result.response!==1)return{removedTasks:0,backupId:''};return(await appRuntime.maintenance()).archive(days);
+  });
+  handle(IPC_CHANNELS.rentalDraftRestore,async(event,id:unknown)=>{trusted(event);if(!isRentalIntakeMatter(id))throw new Error('受理事项无效');return(await appRuntime.rentalIntake()).restoreDraft(id);});
+  handle(IPC_CHANNELS.rentalDraftSave,async(event,input:unknown)=>{trusted(event);return(await appRuntime.rentalIntake()).saveDraft(input as import('../core/rental-intake/workflow-types').RentalIntakeDraftInput);});
+  handle(IPC_CHANNELS.rentalDraftClear,async(event,id:unknown)=>{trusted(event);if(!isRentalIntakeMatter(id))throw new Error('受理事项无效');return(await appRuntime.rentalIntake()).clearDraft(id);});
 
   handle(IPC_CHANNELS.housingBindingImport, async event => {
     trusted(event);
@@ -289,6 +327,7 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
     trusted(event);
     return appRuntime.taskPage(parseTaskHistoryQuery(query));
   });
+  handle(IPC_CHANNELS.taskResume,async(event,id:unknown)=>{trusted(event);return appRuntime.returnBatches().resumeTask(id);});
 
   handle(IPC_CHANNELS.taskCancel, async (event, idInput: unknown) => {
     trusted(event);

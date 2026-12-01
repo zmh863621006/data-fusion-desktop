@@ -1,17 +1,18 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { updateOssSignature } from './update-oss.mjs';
-import { BUSINESS_VERSION, businessTarget, businessLane, businessFileName } from './business-asar.mjs';
+import { BUSINESS_VERSION, businessTarget, businessLane, businessFileName, businessReleaseChannel } from './business-asar.mjs';
 
 const encode = value => encodeURIComponent(value).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 const encodedPath = key => key.split('/').map(encode).join('/');
 const stamp = time => new Date(time).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-export function createBusinessOssStorage(config, { fetcher = fetch, now = Date.now } = {}) {
+export function createBusinessOssStorage(config, { fetcher = fetch, now = Date.now, channel = 'stable' } = {}) {
+  channel = businessReleaseChannel(channel);
   const endpoint = String(config.endpoint ?? '').replace(/^https:\/\//, '').replace(/\/$/, '');
   if (!/^oss-[a-z0-9-]+\.aliyuncs\.com$/.test(endpoint) || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(config.bucket ?? '')
     || !/^[A-Za-z0-9_/-]+\/$/.test(config.prefix ?? '') || config.prefix.includes('..') || config.prefix.startsWith('/')
     || !config.accessKeyId || !config.accessKeySecret) throw new Error('OSS 业务更新配置无效');
-  const prefix = config.prefix + 'business/v1/', region = endpoint.slice(4, -'.aliyuncs.com'.length).replace(/-internal$/, '');
+  const prefix = config.prefix + 'business/v1/' + (channel === 'internal' ? 'channels/internal/' : ''), region = endpoint.slice(4, -'.aliyuncs.com'.length).replace(/-internal$/, '');
   const base = `https://${config.bucket}.${endpoint}/`;
   const publicBase = `https://${config.bucket}.${endpoint.replace('-internal.', '.')}/`;
   function lane(target) { const checked = businessTarget(target); if (!checked) throw Error('业务更新目标无效'); return prefix + businessLane(checked) + '/'; }
@@ -56,6 +57,8 @@ export function createBusinessOssStorage(config, { fetcher = fetch, now = Date.n
     return { envelope: await boundedJson(response), etag };
   }
   return {
+    channel,
+    forChannel: value => createBusinessOssStorage(config, { fetcher, now, channel: businessReleaseChannel(value) }),
     feedBase: publicBase + encodedPath(prefix),
     feedUrl: target => publicUrl(lane(target) + 'latest.json'),
     payloadUrl: entry => publicUrl(keyFor(entry)),

@@ -5,6 +5,7 @@ export interface ManagedBackend {
 export interface BusinessPreparation {
   version: string;
   offline: boolean;
+  channel?: 'stable' | 'internal';
 }
 export interface BusinessBootstrapContext {
   schema: 1;
@@ -15,6 +16,7 @@ export interface BusinessBootstrapContext {
   root: string;
   backend: ManagedBackend;
   offline: boolean;
+  channel?: 'stable' | 'internal';
   check(progress?: (value: { phase?: string; received?: number; downloaded?: number; total?: number; version?: string }) => void): Promise<BusinessPreparation>;
   cancelCheck?(): void;
   ready(): void;

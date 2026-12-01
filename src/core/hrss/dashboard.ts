@@ -3,7 +3,7 @@ import { HRSS_MATTER_DEFINITIONS, HRSS_SUBDISTRICT_MATTERS } from '../../plugins
 export const HRSS_DASHBOARD_SYSTEM_ID = 'guangdong-hrss' as const;
 
 export type HrssSyncState = 'not-synced' | 'local-only' | 'partial' | 'synced';
-export type HrssTaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+export type HrssTaskStatus = 'queued' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
 export interface HrssDashboardRecord {
   matterId: string;
   data: Record<string, unknown>;

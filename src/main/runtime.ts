@@ -78,6 +78,14 @@ import { ReturnUploadQueue, type ReturnUploadState } from '../core/returns/uploa
 import { canonicalRecordQuery, localRecordQuerySystem, visibleRecordMatter } from './shenzhen-record-scope';
 import { LocalEnrichmentQueue } from './local-enrichment-queue';
 import { exportBatchContext } from './export-batch-context';
+import { LocalMaintenanceService, backupBeforeVersionChange } from './local-maintenance';
+import { SecureRentalDraftStore } from './rental-draft-store';
+import { SupportService } from './support-service';
+import { operationalLog } from './operational-log';
+import type { AutomaticUpdateState } from '../core/updater/automatic';
+import type { ClientInfo } from '../core/license/client-info';
+import { QueryCheckpointStore } from '../core/query/checkpoints';
+import { bindSessionCheckpoint, type SessionBoundCheckpoint } from './query-checkpoint-session';
 
 const PRODUCT_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
 MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAn2Th5TQoO3juKQte8Ai+
@@ -187,6 +195,36 @@ export class AppRuntime {
   private housingTemplate?: { file: string; directory: string };
   private returnBatchService?: ReturnBatchService;
   private returnUploads?: ReturnUploadQueue;
+  private localMaintenance?: LocalMaintenanceService;
+  private rentalDraftStore?: SecureRentalDraftStore;
+  private supportService?: SupportService;
+  private updateSnapshot?: () => AutomaticUpdateState;
+  private checkpoints?: QueryCheckpointStore;
+
+  configureUpdateSnapshot(snapshot: () => AutomaticUpdateState): void { this.updateSnapshot = snapshot; }
+  private clientInfo(): ClientInfo {
+    const state = this.updateSnapshot?.();
+    const status = state?.offline ? 'offline' : state?.status === 'installing' ? 'applying' : state?.status ?? 'idle';
+    return { businessVersion: this.appVersion, shellVersion: businessBootstrapContext()?.shellVersion ?? this.appVersion,
+      ...(process.platform === 'win32' || process.platform === 'linux' ? { platform: process.platform } : {}),
+      ...(process.arch === 'x64' || process.arch === 'arm64' ? { arch: process.arch } : {}),
+      updateState: status as ClientInfo['updateState'], ...(status === 'error' ? { updateErrorCode: 'UPDATE_CHECK_FAILED' as const } : {}) };
+  }
+  async maintenance(): Promise<LocalMaintenanceService> {
+    if (!await this.currentGrant()) throw new Error('请先激活软件');
+    if (this.shuttingDown || !this.localMaintenance) throw new Error('资料管理模块尚未就绪');
+    return this.localMaintenance;
+  }
+  async stageDataRestore(id:string):Promise<void>{
+    const maintenance=await this.maintenance();
+    if(this.shuttingDown||this.updateInstallation||this.updateBusy())throw new Error('请等待查询、回流或导出完成后恢复');
+    this.updateInstallation=true;
+    try{await maintenance.stageRestore(id);}catch(error){this.updateInstallation=false;throw error;}
+  }
+  support(): SupportService {
+    if (!this.supportService) throw new Error('故障反馈模块尚未就绪');
+    return this.supportService;
+  }
 
   returnBatches(): ReturnBatchService {
     if (!this.platformStore) throw new Error('回流任务模块未就绪');
@@ -195,6 +233,7 @@ export class AppRuntime {
       requireLicense: (id,matter) => this.requireLicense(id,matter),
       tasks: () => this.tasks,
       storedTasks: (id,batch) => this.platformStore!.returnBatchTasks(id,batch),
+      storedTask: id => this.platformStore!.getTask(id),
       execute: (id,matter,context,query) => this.runOneClickReturn(id,matter,context,query),
       audit: (type,id,matter,task) => this.audit(type,id,matter,task),
     });
@@ -239,7 +278,7 @@ export class AppRuntime {
   }
 
   async businessOperation<T>(operation: () => Promise<T>): Promise<T> {
-    if (this.updateInstallation || this.shuttingDown) throw new Error('应用正在保存并更新，请稍后再操作');
+    if (this.updateInstallation || this.shuttingDown || this.localMaintenance?.isBusy()) throw new Error('应用正在保存资料，请稍后再操作');
     this.activeBusinessOperations++;
     try { return await operation(); } finally {
       if (--this.activeBusinessOperations === 0) {
@@ -249,8 +288,9 @@ export class AppRuntime {
     }
   }
   updateBusy(): boolean {
-    return this.activeBusinessOperations > 0 || this.tasks.list().some(task => ['queued', 'running'].includes(task.status) && task.type !== 'app-update');
+    return this.localMaintenance?.isBusy() || this.businessBusy();
   }
+  private businessBusy(): boolean { return this.activeBusinessOperations > 0 || this.tasks.list().some(task => ['queued', 'running'].includes(task.status) && task.type !== 'app-update'); }
   beginUpdateInstallation(): void {
     if (this.shuttingDown || this.updateInstallation || this.updateBusy()) throw new Error('请等待查询、回流或导出完成后更新');
     this.updateInstallation = true;
@@ -261,6 +301,7 @@ export class AppRuntime {
     this.appVersion = appVersion;
     this.userDataPath = userDataPath;
     if (exportDirectory) this.exportDirectory = new ApplicationExportDirectory(exportDirectory);
+    await backupBeforeVersionChange(userDataPath,appVersion);
     const database = new NodeSqliteDriver(join(userDataPath, 'data-fusion.sqlite'));
     const repository = new SqliteLocalRepository(database);
     await repository.initialize();
@@ -270,6 +311,7 @@ export class AppRuntime {
     await this.practitionerNumbers.initialize();
     this.platformStore = new SqlitePlatformStore(database);
     await this.platformStore.initialize();
+    this.checkpoints = new QueryCheckpointStore(database);await this.checkpoints.initialize();
     this.healthPublicityService = new HealthPublicityService(database);
     await this.healthPublicityService.initialize();
     await this.platformStore.recoverInterruptedTasks();
@@ -283,6 +325,7 @@ export class AppRuntime {
       activationEndpoint: backend.activationUrl,
       statusEndpoint: backend.statusUrl,
       allowDevelopmentLicense,
+      clientInfo: () => this.clientInfo(),
     });
     await this.license.refreshOnline().catch((error) => console.warn('在线授权状态刷新失败，将使用本地签名授权', error));
     if (process.env.DATA_FUSION_DEPLOYMENT === 'huizhou-intranet') {
@@ -372,12 +415,22 @@ export class AppRuntime {
       authorize: () => this.requireLicense(HOUSING_SYSTEM_ID, HOUSING_MATTER_ID),
       session: () => housingPlugin.getSessionState({ force: true }) });
     await this.housingBindingService.initialize();
-    this.rentalIntakeService = new RentalIntakeService({ database, tasks: this.tasks,
+    this.rentalDraftStore = new SecureRentalDraftStore(join(userDataPath, 'rental-drafts.secure.json'));
+    this.rentalIntakeService = new RentalIntakeService({ database, tasks: this.tasks, draftStore: this.rentalDraftStore,
       source: new RentalIntakeSource(() => loginTabController.getSourceContents(oneWindowCatalog.id)),
       authorize: matterId => this.requireLicense(oneWindowCatalog.id, matterId),
       session: () => oneWindowPlugin.getSessionState({ force: true }),
       businessOperation: operation => this.businessOperation(operation) });
     await this.rentalIntakeService.initialize();
+    this.localMaintenance = new LocalMaintenanceService({userDataPath,exportDirectory:this.exportDirectory?.directory ?? join(userDataPath,'exports'),version:appVersion,database,
+      busy:()=>this.businessBusy()||this.shuttingDown,authorize:async()=>{if(!await this.currentGrant())throw new Error('请先激活软件');}});
+    await this.localMaintenance.initialize();this.localMaintenance.start();
+    this.supportService = new SupportService({userDataPath,businessVersion:appVersion,shellVersion:businessBootstrapContext()?.shellVersion ?? appVersion,
+      channel:businessBootstrapContext()?.channel ?? 'stable',operationalLog,context:async()=>{
+        const status=await this.license?.getStatus();const device=status?.deviceId;
+        return {licenseReference:status?.identity?.licenseId??status?.grant?.licenseId,
+          deviceReference:device?device.slice(0,12)+'…'+device.slice(-8):undefined,
+          recentTasks:(await this.taskPage({page:1,pageSize:30})).rows.map(({id,name,status,systemId,matterId,createdAt,finishedAt})=>({id,name,status,systemId,matterId,createdAt,finishedAt}))};}});
   }
 
   async restoreSourceTabs(window: BrowserWindow): Promise<void> {
@@ -742,9 +795,16 @@ export class AppRuntime {
 
     if (systemId !== 'guangdong-hrss') context.report({ current: 1, total: 4, message: '正在从业务系统提取数据' });
     const defaults = matter.createDefaultContext();
-    const queryContext = requestedContext
+    const queryContext: QueryContext = requestedContext
       ? { ...defaults, ...requestedContext, filters: { ...defaults.filters, ...requestedContext.filters } }
       : defaults;
+    let checkpoint: SessionBoundCheckpoint | undefined;
+    const bindCheckpoint = async () => {
+      checkpoint = this.checkpoints && plugin.sessionRecovery
+        ? await bindSessionCheckpoint(this.checkpoints, { taskId: context.taskId, resumeTaskId: queryContext.resumeFromTaskId,
+          systemId, matterId, filters: queryContext.filters, snapshot: () => plugin.sessionRecovery!.snapshot() }) : undefined;
+      if (checkpoint) queryContext.checkpoint = checkpoint;
+    };
     if (systemId === 'guangdong-hrss') {
       const release = await this.waitForHrssReturn(context);
       try {
@@ -753,6 +813,7 @@ export class AppRuntime {
         if ((await plugin.getSessionState()).status !== 'authenticated') throw new Error('请先登录该业务系统');
         await plugin.auth.getSessionForRequest();
         if (context.signal.aborted) throw new Error('任务已取消');
+        await bindCheckpoint();
         context.report({ current: 1, total: 4, message: '正在从业务系统提取数据' });
         let queryCompletionMessage: string | undefined;
         const result = await matter.query({ ...queryContext, signal: context.signal, onProgress: progress => {
@@ -760,6 +821,7 @@ export class AppRuntime {
           context.report(progress);
         } });
         if (context.signal.aborted) throw new Error('任务已取消');
+        await checkpoint?.assertCurrent();
         const skippedRequests = Number.isSafeInteger(result.skippedRequestCount) && result.skippedRequestCount! > 0
           ? result.skippedRequestCount! : 0;
         const outcome = skippedRequests ? { skippedRequests } : {};
@@ -769,6 +831,7 @@ export class AppRuntime {
         await this.requireLicense(systemId, matterId);
         await this.platformStore.transaction(async () => {
           if (context.signal.aborted) throw new Error('任务已取消');
+          await checkpoint?.assertCurrent();
           await this.syncEngine!.commit(systemId, matterId, summary);
           await this.platformStore!.replaceTaskOutput(context.taskId, systemId, matterId,
             summary.changes.map(change => ({ recordKey: change.key, data: change.current })));
@@ -776,6 +839,7 @@ export class AppRuntime {
           if (context.signal.aborted) throw new Error('任务已取消');
         });
         void this.returnUploads?.flush();
+        await checkpoint?.clear();
         let completion = queryCompletionMessage ?? `${skippedRequests ? '回流结束' : '列表回流完成'}，共 ${summary.total} 条`;
         if (skippedRequests && !completion.includes('结果含缺项')) {
           completion += `；超时请求已尝试5次后跳过 ${skippedRequests} 项，结果含缺项`;
@@ -785,8 +849,10 @@ export class AppRuntime {
           ...(skippedRequests ? { skippedRequests, partial: true } : {}) };
       } finally { release(); }
     }
+    await bindCheckpoint();
     const result = await matter.query({ ...queryContext, signal: context.signal, onProgress: context.report });
     if (context.signal.aborted) throw new Error('任务已取消');
+    await checkpoint?.assertCurrent();
     const storageMatterId = shenzhenRecordMatterId(systemId, matterId);
 
     const localRows: Record<string, unknown>[] = [];
@@ -819,6 +885,7 @@ export class AppRuntime {
       const summary = await this.syncEngine!.preview(systemId, storageMatterId, matter.uniqueKey, numbered,
         (incoming, previous) => mergeEnterpriseRecord(systemId, matter.mergeRecord ? matter.mergeRecord(incoming, previous) : incoming, previous));
       if (context.signal.aborted) throw new Error('任务已取消');
+      await checkpoint?.assertCurrent();
       await this.syncEngine!.commit(systemId, storageMatterId, summary);
       await this.platformStore!.replaceTaskOutput(context.taskId, systemId, matterId,
         summary.changes.map(change => ({ recordKey: change.key, data: change.current })));
@@ -834,6 +901,7 @@ export class AppRuntime {
       return this.practitionerNumbers.withNumbers(matterId, enriched, commitRows);
     });
     void this.returnUploads?.flush();
+    await checkpoint?.clear();
     const undated = result.undatedExcludedCount;
     const warning = undated ? systemId === SHENZHEN_SYSTEM_ID
       ? `。另有 ${undated} 笔所选日期类型的时间无法确认，未纳入本批次，请在原系统核对。`
@@ -1049,14 +1117,14 @@ export class AppRuntime {
     this.shuttingDown = true;
     // Abort the queue before waiting for collectors that may be awaiting its HTTP work.
     const drains = [this.tasks.stop(), this.localEnrichment.stop(), this.returnUploads?.stop(),
-      this.housingBindingService?.stop(), this.rentalIntakeService?.stop(), this.oneWindowService?.stop(), this.licenseMonitor?.stop(),
+      this.housingBindingService?.stop(), this.rentalIntakeService?.stop(), this.oneWindowService?.stop(), this.licenseMonitor?.stop(), this.localMaintenance?.stop(),
       ...this.plugins.list().map(plugin => plugin.loginPage?.cancelBackgroundWork?.()),
       this.activeBusinessOperations > 0 ? new Promise<void>(resolve => this.businessDrainWaiters.add(resolve)) : undefined];
     // Even a failed final write must not short-circuit draining other work.
     const settled = await Promise.allSettled(drains);
     for (const flush of [
       () => loginTabController.flushSessionStorage(), () => this.credentialStore?.flush(),
-      () => this.sessionRecovery?.flush(), () => this.sessionStore?.flush(), () => this.repository?.close(),
+      () => this.sessionRecovery?.flush(), () => this.sessionStore?.flush(), () => this.rentalDraftStore?.flush(), () => this.repository?.close(),
     ]) {
       try { await flush(); } catch (reason) { settled.push({ status: 'rejected', reason }); }
     }

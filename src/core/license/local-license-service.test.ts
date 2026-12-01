@@ -13,11 +13,11 @@ afterEach(async () => {
 });
 
 describe('LocalLicenseService', () => {
-  async function onlineFixture() {
+  async function onlineFixture(clientInfo?: import('./local-license-service').LocalLicenseOptions['clientInfo']) {
     const directory = await mkdtemp(join(tmpdir(), 'data-fusion-license-'));
     temporaryDirectories.push(directory);
     const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-    const service = new LocalLicenseService({ storagePath: join(directory, 'license.json'), publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(), statusEndpoint: 'https://license.invalid/status' });
+    const service = new LocalLicenseService({ storagePath: join(directory, 'license.json'), publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(), statusEndpoint: 'https://license.invalid/status', clientInfo });
     const envelope = (expiresAt: number) => {
       const payload = Buffer.from(JSON.stringify({ licenseId: 'online', activationMode: 'online', deviceId: service.deviceId,
         expiresAt, allowedSystems: ['government-info'], allowedMatters: { 'government-info': ['double-publicity-return'] } }));
@@ -40,6 +40,19 @@ describe('LocalLicenseService', () => {
     const sent = JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string);
     expect(sent.proof.algorithm).toBe('RSA-SHA256');
     expect(sent.deviceId).toBe(service.deviceId);
+  });
+
+  it('sends only bounded client version and update metadata, retaining proof and excluding arbitrary values', async () => {
+    const {service,envelope}=await onlineFixture(()=>({businessVersion:'1.1.22',shellVersion:'1.1.21',platform:'linux',arch:'arm64',updateState:'error',updateErrorCode:'UPDATE_DOWNLOAD_FAILED',token:'SYNTHETIC_SECRET',note:'not sent'} as import('./client-info').ClientInfo));
+    vi.stubGlobal('fetch',vi.fn(async()=>Response.json(envelope(Date.now()+60000))));await service.refreshOnline();
+    const body=JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string);
+    expect(body.clientInfo).toEqual({businessVersion:'1.1.22',shellVersion:'1.1.21',platform:'linux',arch:'arm64',updateState:'error',updateErrorCode:'UPDATE_DOWNLOAD_FAILED'});
+    expect(body.proof.algorithm).toBe('RSA-SHA256');expect(JSON.stringify(body)).not.toContain('SYNTHETIC_SECRET');
+  });
+  it('does not let a failing operational metadata provider prevent authorization refresh', async () => {
+    const {service,envelope}=await onlineFixture(()=>{throw Error('provider failed');});
+    vi.stubGlobal('fetch',vi.fn(async()=>Response.json(envelope(Date.now()+60000))));expect(await service.refreshOnline()).not.toBeNull();
+    expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string).clientInfo).toBeUndefined();
   });
 
   it('keeps a valid grant when offline, revokes on explicit 403, and can recover after re-enabling', async () => {

@@ -73,7 +73,8 @@ test('compact bootstrap is bounded and management lists paginate, filter and pre
   });
   const compact = (await f.api('/api/admin/bootstrap?compact=1')).body;
   assert.equal(compact.paginated, true); for (const name of ['customers','licenses','devices','updates','audits']) assert.equal(compact[name].length, 0);
-  assert.equal(compact.summary.customers, 125); assert.equal(compact.summary.activeLicenses, 122); assert.equal(compact.summary.activeDevices, 125);
+  assert.equal(compact.summary.customers, 125); assert.equal(compact.summary.activeLicenses, 122); assert.equal(compact.summary.activeDevices, 122);
+  assert.equal(compact.summary.boundDevices, 125); assert.equal(compact.summary.onlineDevices, 122);
   assert.equal(compact.summary.recentLicenses.length, 6); assert.equal(compact.summary.systemLicenseCounts['shenzhen-one-window'], 125);
   assert.equal((await f.api('/api/admin/bootstrap')).body.licenses.length, 125);
   for (const resource of ['customers', 'licenses', 'devices', 'updates']) {

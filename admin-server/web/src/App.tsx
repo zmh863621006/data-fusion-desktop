@@ -21,12 +21,14 @@ import { EnterprisePage } from './EnterprisePage';
 import { ReturnDataPage } from './ReturnDataPage';
 import { LicenseScopeEditor } from './LicenseScopeEditor';
 import { UpdatesPage } from './UpdatesPage';
+import { DeviceManagementPage } from './DeviceManagementPage';
+import { OperationsPage } from './OperationsPage';
 import { emptyScope, licenseScopeSnapshot, scopeValidationError, type LicenseScopeValues } from './license-scope';
 import { LicenseScopePicker } from './LicenseScopePicker';
 import { adminTableSearch } from './presentation';
 import type { AuditRecord, BootstrapData, CustomerRecord, DeviceRecord, LicenseRecord, SystemRecord } from './types';
 
-type PageKey = 'overview' | 'customers' | 'licenses' | 'devices' | 'systems' | 'updates' | 'audits' | 'security' | 'enterprises' | 'returns';
+type PageKey = 'overview' | 'customers' | 'licenses' | 'devices' | 'systems' | 'updates' | 'audits' | 'security' | 'enterprises' | 'returns' | 'operations';
 type LoginValues = { username: string; password: string; captcha: string };
 type CustomerValues = { name: string; contact?: string };
 type SystemValues = { name: string; version: string; enabled: boolean };
@@ -146,11 +148,11 @@ function LicenseStatusTag({ status }: { status: keyof typeof licenseStatusLabels
 function Overview({ data, onNavigate }: { data: BootstrapData; onNavigate: (page: PageKey) => void }) {
   const statusOf = useLicenseStatus(data.customers);
   const activeLicenses = data.licenses.filter(item => statusOf(item) === 'active');
-  const activeDevices = data.devices.filter(item => item.status === 'active');
+  const activeDevices = data.devices.filter(item => item.authorization_state === 'valid');
   const stats = [
     { title: '客户', value: data.summary?.customers ?? data.customers.length, icon: <TeamOutlined />, color: 'neutral' },
     { title: '有效授权', value: data.summary?.activeLicenses ?? activeLicenses.length, icon: <KeyOutlined />, color: 'neutral' },
-    { title: '在用设备', value: data.summary?.activeDevices ?? activeDevices.length, icon: <DesktopOutlined />, color: 'neutral' },
+    { title: '授权有效设备', value: data.summary?.activeDevices ?? activeDevices.length, icon: <DesktopOutlined />, color: 'neutral' },
     { title: '业务系统', value: data.summary?.enabledSystems ?? data.systems.filter((item) => item.enabled).length, icon: <CodeSandboxOutlined />, color: 'neutral' },
   ];
   const latestRelease = data.summary?.latestRelease ?? data.updates.filter(item => item.target_type === 'app' && item.enabled).sort((a, b) => b.published_at - a.published_at)[0];
@@ -322,20 +324,7 @@ function LicensesPage({ data, reload }: { data: BootstrapData; reload: () => Pro
 }
 
 function DevicesPage({ data, reload }: { data: BootstrapData; reload: () => Promise<void> }) {
-  const paged = useManagementTable<DeviceRecord>(data, 'devices');
-  const canManage = data.user?.role !== 'viewer';
-  const { message } = AntApp.useApp();
-  const [filters, setFilters] = useState<Record<string, unknown>>({});
-  const filteredRows = data.devices.filter((row) => contains(row.customer_name, filters.customer_name) && contains(row.device_id, filters.device_id) && (!filters.status || row.status === filters.status));
-  const columns: ProColumns<DeviceRecord>[] = [
-    { title: '客户', dataIndex: 'customer_name', ellipsis: true },
-    { title: '设备码', dataIndex: 'device_id', copyable: true, ellipsis: true, renderText: (value) => shortCode(String(value)) },
-    { title: '激活时间', dataIndex: 'activated_at', valueType: 'dateTime', search: false, render: (_, row) => dateTime(row.activated_at) },
-    { title: '最后在线', dataIndex: 'last_seen_at', valueType: 'dateTime', search: false, render: (_, row) => dateTime(row.last_seen_at) },
-    { title: '状态', dataIndex: 'status', valueEnum: { active: { text: '在用', status: 'Success' }, revoked: { text: '已停用', status: 'Default' } } },
-    { title: '操作', valueType: 'option', hideInTable: !canManage, render: (_, row) => row.status === 'active' ? <Popconfirm title="确定停用该设备？" description="在线设备下次校验生效；离线许可证不能远程即时停用。" onConfirm={async () => { await adminApi.revokeDevice(row.id); message.success('设备已停用'); await reload(); }}><Button danger type="link">停用</Button></Popconfirm> : null },
-  ];
-  return <PageContainer title="设备管理" subTitle="在线校验与离线绑定分别管理"><Alert className="page-notice" type="info" showIcon message="在线设备约每 5 分钟校验；离线绑定记录不代表当前在线，无法远程即时停用。换机请先停用旧设备，再补发激活码。" /><ProTable<DeviceRecord> {...paged} rowKey="id" headerTitle="设备列表" dataSource={data.paginated ? undefined : filteredRows} columns={columns} search={adminTableSearch} onSubmit={(values) => setFilters(values)} onReset={() => setFilters({})} pagination={{ defaultPageSize: 10 }} options={{ reload }} scroll={{ x: 900 }} /></PageContainer>;
+  return <DeviceManagementPage data={data} reload={reload} />;
 }
 
 function SystemsPage({ data, reload }: { data: BootstrapData; reload: () => Promise<void> }) {
@@ -384,11 +373,11 @@ function AuditPage() {
 export function AdminShell({ initialData, onLoggedOut }: { initialData: BootstrapData; onLoggedOut: () => void }) {
   const { message } = AntApp.useApp();
   const [data, setData] = useState(initialData);
-  const [page, setPage] = useState<PageKey>(() => { const value=window.location.hash.slice(2); return ['overview','customers','enterprises','returns','licenses','devices','systems','updates','audits','security'].includes(value) ? value as PageKey : 'overview'; });
+  const [page, setPage] = useState<PageKey>(() => { const value=window.location.hash.slice(2); return ['overview','customers','enterprises','returns','licenses','devices','systems','updates','audits','security','operations'].includes(value) ? value as PageKey : 'overview'; });
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   useEffect(()=>{window.location.hash=`/${page}`;},[page]);
-  useEffect(()=>{const handler=()=>{const value=window.location.hash.slice(2);if(['overview','customers','enterprises','returns','licenses','devices','systems','updates','audits','security'].includes(value))setPage(value as PageKey);};window.addEventListener('hashchange',handler);return()=>window.removeEventListener('hashchange',handler);},[]);
+  useEffect(()=>{const handler=()=>{const value=window.location.hash.slice(2);if(['overview','customers','enterprises','returns','licenses','devices','systems','updates','audits','security','operations'].includes(value))setPage(value as PageKey);};window.addEventListener('hashchange',handler);return()=>window.removeEventListener('hashchange',handler);},[]);
   const reload = useCallback(async () => {
     try { setData(await adminApi.bootstrap()); }
     catch (error) { if (error instanceof ApiError && error.status === 401) onLoggedOut(); else message.error(error instanceof Error ? error.message : '数据刷新失败'); }
@@ -413,9 +402,10 @@ export function AdminShell({ initialData, onLoggedOut }: { initialData: Bootstra
     { path: '/systems', name: '业务系统', icon: <CodeSandboxOutlined /> },
     { path: '/updates', name: '版本更新', icon: <CloudServerOutlined /> },
     { path: '/audits', name: '操作审计', icon: <HistoryOutlined /> },
+    { path: '/operations', name: '运维状态', icon: <SafetyCertificateOutlined /> },
     { path: '/security', name: '账号与安全', icon: <LockOutlined /> },
   ] };
-  const content = page === 'overview' ? <Overview data={data} onNavigate={setPage} /> : page === 'customers' ? <CustomersPage data={data} reload={reload} /> : page === 'licenses' ? <LicensesPage data={data} reload={reload} /> : page === 'devices' ? <DevicesPage data={data} reload={reload} /> : page === 'systems' ? <SystemsPage data={data} reload={reload} /> : page === 'updates' ? <UpdatesPage data={data} reload={reload} /> : page === 'returns' ? <ReturnDataPage data={data} /> : page === 'security' ? <SecurityPage role={data.user?.role} onLoggedOut={onLoggedOut} /> : <AuditPage />;
+  const content = page === 'overview' ? <Overview data={data} onNavigate={setPage} /> : page === 'customers' ? <CustomersPage data={data} reload={reload} /> : page === 'licenses' ? <LicensesPage data={data} reload={reload} /> : page === 'devices' ? <DevicesPage data={data} reload={reload} /> : page === 'systems' ? <SystemsPage data={data} reload={reload} /> : page === 'updates' ? <UpdatesPage data={data} reload={reload} /> : page === 'returns' ? <ReturnDataPage data={data} /> : page === 'security' ? <SecurityPage role={data.user?.role} onLoggedOut={onLoggedOut} /> : page === 'operations' ? <OperationsPage /> : <AuditPage />;
   return <div className={`apple-admin-layout ${collapsed ? 'is-collapsed' : ''}`}>
     <button type="button" className="skip-to-content" onClick={() => document.getElementById('admin-main')?.focus()}>跳到主要内容</button>
     {mobileMenuOpen && <button type="button" className="admin-menu-backdrop" aria-label="关闭导航菜单" onClick={() => setMobileMenuOpen(false)} />}

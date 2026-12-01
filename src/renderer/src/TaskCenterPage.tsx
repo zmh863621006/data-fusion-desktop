@@ -15,6 +15,7 @@ export interface TaskCenterApi {
   tasks: {
     page(query: { systemId: string; matterId: string; page: number; pageSize: number }): Promise<{ rows: RuntimeTask[]; total: number }>;
     cancel(id: string): Promise<boolean>;
+    resume?(id:string):Promise<{taskId:string}>;
   };
   returnBatches: {
     get(systemId: string, batchId: string): Promise<ReturnBatchSnapshot>;
@@ -65,7 +66,7 @@ export function returnBatchPeriod(batch: ReturnBatchSnapshot | null): string {
 }
 
 const COUNT_LABELS: Array<[keyof ReturnBatchCounts, string]> = [
-  ['total', '业务总数'], ['queued', '等待'], ['running', '执行中'], ['completed', '完成'], ['failed', '失败'], ['cancelled', '取消'],
+  ['total', '业务总数'], ['queued', '等待'], ['running', '执行中'], ['paused', '待处理'], ['completed', '完成'], ['failed', '失败'], ['cancelled', '取消'],
 ];
 
 export function ReturnBatchSummary({ batch }: { batch: ReturnBatchSnapshot }) {
@@ -132,6 +133,11 @@ export function TaskCenterPage({ systemId, matterId, matterName, pageSize, onVie
     const cancelled = await api.tasks.cancel(task.id);
     return { message: cancelled ? '已取消该任务。' : '该任务已结束或已取消，请查看最新状态。' };
   });
+  const resume = (task:RuntimeTask) => action(task.id,async()=>{
+    if(!api.tasks.resume)throw new Error('请更新应用后使用续采');
+    const created=await api.tasks.resume(task.id);
+    return{message:`已创建回流任务 ${created.taskId.slice(0,8).toUpperCase()}，沿用原查询条件；可复用的完整日数据将自动保留。`};
+  });
   const cancelPending = () => action('cancel-pending', async () => {
     const result = await api.returnBatches.cancelPending(systemId, returnBatchId);
     return { message: result.cancelled ? `已取消 ${result.cancelled} 个等待任务。` : '当前没有可取消的等待任务。' };
@@ -169,6 +175,7 @@ export function TaskCenterPage({ systemId, matterId, matterName, pageSize, onVie
         <td><div className="task-progress">{percent !== undefined && <progress max={100} value={percent} aria-label={`${task.name}进度`} />}<span>{task.progress.message ?? (percent !== undefined ? `${percent}%` : '等待进度')}</span></div></td>
         <td>{new Date(task.createdAt).toLocaleString()}</td><td className={task.error ? 'error-text task-result-cell' : 'task-result-cell'}>{task.error ?? (task.finishedAt ? taskStatusLabel(task.status) : task.status === 'queued' ? '等待执行' : '执行中')}</td>
         <td className="task-center-row-actions">{['queued', 'running'].includes(task.status) && <button className="link-button error-text" disabled={Boolean(busy)} onClick={() => void cancel(task)}>取消</button>}
+          {task.type==='data-return'&&['failed','cancelled'].includes(task.status)&&Boolean(task.details?.returnContext)&&systemId!=='shenzhen-one-window'&&<button className="link-button" disabled={Boolean(busy)} onClick={()=>void resume(task)}>继续回流</button>}
           {task.type === 'data-return' && task.status === 'completed' && task.systemId && task.matterId && <button className="link-button" onClick={() => view(task)}>在回流数据中查看</button>}</td></tr>;
     })}{!current.rows.length && <tr><td colSpan={8} className="empty">{current.loading ? '正在读取任务…' : current.error ? '暂时无法读取任务' : '暂无任务记录'}</td></tr>}</tbody></table></section>
     {!returnBatchId && current.total > pageSize && <div className="pagination"><span>共 {current.total} 条 · 第 {page}/{Math.ceil(current.total / pageSize)} 页</span>

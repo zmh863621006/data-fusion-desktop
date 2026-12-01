@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net } from 'electron';
 import { dirname, join, resolve } from 'node:path';
 import { existsSync, mkdirSync } from 'node:fs';
 import { appRuntime } from './runtime';
@@ -18,6 +18,7 @@ import { StartupBusinessUpdates } from './startup-business-updates';
 import { installMainWindowF12 } from './devtools';
 import { RendererStartupGuard } from './renderer-startup';
 import { installBrowserUserAgentPolicy } from './browser-user-agent';
+import { applyPendingLocalRestore } from './local-maintenance';
 
 installBrowserUserAgentPolicy();
 configureLinuxSecretStorage(app.commandLine);
@@ -148,6 +149,7 @@ void app.whenReady().then(async () => {
   operationalLog.installConsoleCapture();
   const exportDirectory = applicationExportDirectory({ platform: process.platform, packaged: app.isPackaged,
     executablePath: app.getPath('exe'), appPath: app.getAppPath(), documentsPath: app.getPath('documents') });
+  await applyPendingLocalRestore(userDataPath, exportDirectory);
   await appRuntime.initialize(userDataPath, !app.isPackaged, businessVersion, exportDirectory);
   const installDirectory = dirname(app.getPath('exe'));
   const updateTarget = runtimeUpdateTarget(process.platform, process.arch);
@@ -156,6 +158,7 @@ void app.whenReady().then(async () => {
   const previousInstall = process.platform === 'win32' ? await readUpdateInstallResult(userDataPath) : null;
   updates = businessBootstrap ? new StartupBusinessUpdates({
     context: businessBootstrap,
+    networkOnline: () => net.isOnline(),
     busy: () => appRuntime.updateBusy(),
     changed: state => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC_CHANNELS.updatesChanged, state); },
     restart: async () => {
@@ -214,7 +217,9 @@ void app.whenReady().then(async () => {
       }
     },
   });
+  appRuntime.configureUpdateSnapshot(() => updates!.snapshot());
   registerIpcHandlers(() => mainWindow?.webContents.id, { updates, exportOwner: () => mainWindow, businessOperation: operation => appRuntime.businessOperation(operation),
+    restartForRestore: async () => { app.relaunch(); quitSafely(); },
     hrssDashboard: { contentsId: () => hrssDashboard.contentsId(), close: () => hrssDashboard.close(),
       open: () => hrssDashboard.open(!app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined) } });
   createMainWindow();

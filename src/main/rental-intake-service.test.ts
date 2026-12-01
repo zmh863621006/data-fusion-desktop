@@ -81,8 +81,46 @@ it('waits for an asynchronous page receipt with read-only checks and a single or
 it('pauses for source materials and continues the same draft after correction',async()=>{
   source.fill.mockImplementationOnce(async i=>({...state(i),canSubmit:false,missingMaterials:['租赁合同']}));
   const job=await service.create(await input());await idle();expect((await service.detail(job.id)).job.phase).toBe('needs-materials');
+  expect(tasks.list().find(task=>task.details?.rentalIntakeJobId===job.id)?.status).toBe('paused');
   expect(source.submit).not.toHaveBeenCalled();await service.continue(job.id);await idle();
   expect((await service.detail(job.id)).job.phase).toBe('accepted');expect(source.inspect.mock.calls[1][0]).toHaveProperty('data');
+});
+it('continues the same queued application after its login expires, without ever marking the paused step complete',async()=>{
+  tasks.setConcurrency(0);const job=await service.create(await input());
+  session.mockResolvedValue({status:'logged-out'});tasks.setConcurrency(1);await idle();
+  expect((await service.detail(job.id)).job.phase).toBe('waiting-login');
+  expect(tasks.list().find(task=>task.details?.rentalIntakeJobId===job.id)).toMatchObject({status:'paused',progress:{current:0}});
+  expect(source.submit).not.toHaveBeenCalled();
+  session.mockResolvedValue({status:'authenticated'});await service.continue(job.id);await idle();
+  expect((await service.detail(job.id)).job.phase).toBe('accepted');expect(source.submit).toHaveBeenCalledTimes(1);
+});
+
+it('restores a local draft with edits and a fresh native import after restart, and clears it only after task creation',async()=>{
+  const drafts = new Map<string,import('../core/rental-intake/workflow-types').StoredRentalIntakeDraft>();
+  const draftStore = { load: vi.fn(async (id:string)=>structuredClone(drafts.get(id)??null)),
+    save: vi.fn(async(id:string,value:import('../core/rental-intake/workflow-types').StoredRentalIntakeDraft)=>{drafts.set(id,structuredClone(value));}),
+    clear: vi.fn(async(id:string)=>{drafts.delete(id);}) };
+  service=new RentalIntakeService({database:db,tasks,source,authorize,session,businessOperation:f=>f(),draftStore});await service.initialize();
+  const value=await input('本机草稿专用路');
+  const saved=await service.saveDraft({...value,applicantSide:'',baseExtra:{handlerPhone:'0013800000000'}});
+  expect(saved.expiresAt-saved.savedAt).toBe(24*60*60_000);expect(source.submit).not.toHaveBeenCalled();
+  expect(JSON.stringify(drafts.get(value.matterId))).not.toContain('materialsConfirmed');
+  service=new RentalIntakeService({database:db,tasks,source,authorize,session,businessOperation:f=>f(),draftStore});await service.initialize();
+  const restored=await service.restoreDraft(value.matterId);expect(restored!.preview.importId).not.toBe(value.importId);
+  expect(restored!.input).toMatchObject({data:{fields:{address:'本机草稿专用路'}},applicantSide:'',baseExtra:{handlerPhone:'0013800000000'}});
+  expect(await service.restoreDraft('rental-sublease')).toBeNull();expect(source.submit).not.toHaveBeenCalled();
+  await service.create({...value,importId:restored!.preview.importId});await idle();
+  expect(drafts.has(value.matterId)).toBe(false);expect(source.submit).toHaveBeenCalledTimes(1);
+});
+
+it('expires a saved draft and refuses a fabricated import capability or cross-matter draft',async()=>{
+  const load=vi.fn(),save=vi.fn(async()=>{}),clear=vi.fn(async()=>{});
+  service=new RentalIntakeService({database:db,tasks,source,authorize,session,businessOperation:f=>f(),draftStore:{load,save,clear}});await service.initialize();
+  const value=await input();await expect(service.saveDraft({...value,importId:'fabricated'})).rejects.toThrow('导入记录');
+  load.mockResolvedValue({version:1,matterId:'rental-sublease',expiresAt:Date.now()+1000});
+  expect(await service.restoreDraft(value.matterId)).toBeNull();expect(clear).toHaveBeenCalledWith(value.matterId);
+  load.mockResolvedValue({version:1,matterId:value.matterId,expiresAt:Date.now()-1});
+  expect(await service.restoreDraft(value.matterId)).toBeNull();expect(source.submit).not.toHaveBeenCalled();
 });
 it('prevents a second job from writing the same source draft',async()=>{
   const a=await service.create(await input()),b=await service.create(await input());await idle();

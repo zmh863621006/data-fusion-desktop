@@ -10,6 +10,8 @@ export interface DatabaseDriver {
   get<T>(sql: string, params?: unknown[]): Promise<T | undefined>;
   all<T>(sql: string, params?: unknown[]): Promise<T[]>;
   transaction<T>(work: () => Promise<T>): Promise<T>;
+  /** A serialized consistent snapshot; the destination must be a new file. */
+  backup?(destination: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -116,5 +118,9 @@ export class NodeSqliteDriver implements DatabaseDriver {
 
   async close(): Promise<void> {
     return this.serialized(() => { this.database.close(); });
+  }
+
+  async backup(destination: string): Promise<void> {
+    return this.serialized(() => { this.database.prepare('VACUUM INTO ?').run(destination); });
   }
 }

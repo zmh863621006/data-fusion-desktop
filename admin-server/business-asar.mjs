@@ -53,23 +53,29 @@ export function businessTarget(value = {}) {
 }
 export const businessLane = target => `${target.platform}/${target.arch}/${target.variant}/electron-${target.electronMajor}`;
 export const businessFileName = version => `business-${version}.asar`;
+export function businessReleaseChannel(value = 'stable') {
+  if (!['stable', 'internal'].includes(value)) fail('业务发布通道无效');
+  return value;
+}
 export function compareBusinessVersion(a, b) {
   if (!BUSINESS_VERSION.test(a) || !BUSINESS_VERSION.test(b)) fail('业务版本号无效');
   const left = a.split('.').map(Number), right = b.split('.').map(Number);
   return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
 }
 export function validateBusinessMetadata(value, expected) {
-  if (!plain(value) || Object.keys(value).sort().join(',') !== 'backend,entry,minShellVersion,product,schema,target,version'
+  if (!plain(value) || Object.keys(value).filter(key => key !== 'channel').sort().join(',') !== 'backend,entry,minShellVersion,product,schema,target,version'
     || value.schema !== 1 || value.product !== 'data-fusion-desktop' || !BUSINESS_VERSION.test(value.version)
     || !BUSINESS_VERSION.test(value.minShellVersion) || value.entry !== 'out/main/index.js') fail('业务包版本、产品或入口信息无效');
   const target = businessTarget(value.target);
+  const channel = businessReleaseChannel(value.channel);
+  if (expected && channel !== businessReleaseChannel(expected.channel)) fail('业务包内部发布通道与上传通道不一致');
   if (!target || !exact(value.target, ['platform', 'arch', 'variant', 'electronMajor']) || value.target.electronMajor !== target.electronMajor
     || expected && (value.version !== expected.version || Object.keys(target).some(key => target[key] !== expected.target[key]))) fail('业务包内部目标与发布平台不一致');
   let origin;
   try { origin = new URL(value.backend?.origin); } catch { fail('业务包后台地址无效'); }
   if (!plain(value.backend) || Object.keys(value.backend).length !== 2 || origin.protocol !== 'https:' || origin.origin !== value.backend.origin
     || origin.username || origin.password || !Number.isSafeInteger(value.backend.revision) || value.backend.revision < 1) fail('业务包后台地址或配置修订无效');
-  return { schema: 1, product: value.product, version: value.version, minShellVersion: value.minShellVersion, target,
+  return { schema: 1, product: value.product, version: value.version, minShellVersion: value.minShellVersion, target, ...(channel === 'internal' ? { channel } : {}),
     backend: { origin: origin.origin, revision: value.backend.revision }, entry: value.entry };
 }
 

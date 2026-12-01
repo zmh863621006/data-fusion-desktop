@@ -11,5 +11,5 @@ export interface ReturnBatchState {
   batchId: string;
   systemId: string;
   tasks: RuntimeTask[];
-  counts: { queued: number; running: number; completed: number; failed: number; cancelled: number; total: number };
+  counts: { queued: number; running: number; paused: number; completed: number; failed: number; cancelled: number; total: number };
 }

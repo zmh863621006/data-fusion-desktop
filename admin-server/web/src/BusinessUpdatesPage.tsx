@@ -4,7 +4,7 @@ import { CloudUploadOutlined, PlusOutlined } from '@ant-design/icons';
 import { ModalForm, PageContainer, ProFormText, ProTable, type ProColumns } from '@ant-design/pro-components';
 import { ReleaseTargetPicker } from './UpdatesPage';
 import { RELEASE_VERSION_PATTERN, releaseFileSize } from './releases';
-import { businessApi, businessFileError, businessReleasesForTarget, businessTargetLabel, defaultBusinessTarget, uploadBusinessRelease, type BusinessRelease, type BusinessReleaseList, type BusinessTarget } from './business-releases';
+import { businessApi, businessFileError, businessReleasesForTarget, businessTargetLabel, defaultBusinessTarget, uploadBusinessRelease, type BusinessRelease, type BusinessReleaseList, type BusinessTarget, type BusinessChannel } from './business-releases';
 import type { BootstrapData } from './types';
 
 const label = { uploading: '上传中', draft: '待发布', published: '已发布', disabled: '已下线' };
@@ -12,6 +12,7 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : '
 export function BusinessReleaseDetails({ release, storageMode = 'oss' }: { release: BusinessRelease; storageMode?: 'oss' | 'local' }) {
   return <Descriptions column={1} size="small" className="release-details">
     <Descriptions.Item label="业务版本">{release.version}</Descriptions.Item>
+    <Descriptions.Item label="发布通道">{release.channel === 'internal' ? '内部试用' : '正式版'}</Descriptions.Item>
     <Descriptions.Item label="运行环境">{businessTargetLabel(release.target)}</Descriptions.Item>
     <Descriptions.Item label="最低基础版本">{release.metadata?.minShellVersion ?? '校验中'}</Descriptions.Item>
     <Descriptions.Item label="后台地址">{release.metadata?.backend.origin ?? '校验中'}</Descriptions.Item>
@@ -33,6 +34,7 @@ export function BusinessDistributionNotice({ catalog }: { catalog: BusinessRelea
 export function BusinessUpdatesPage({ data }: { data: BootstrapData }) {
   const { message } = App.useApp(), canManage = data.user?.role === 'admin';
   const [target, setTarget] = useState<BusinessTarget>({ ...defaultBusinessTarget });
+  const [channel, setChannel] = useState<BusinessChannel>('stable'), [frozenChannel, setFrozenChannel] = useState<BusinessChannel>('stable');
   const [catalog, setCatalog] = useState<BusinessReleaseList>({ rows: [], configured: false, feedBase: null }), [loadError, setLoadError] = useState('');
   const [open, setOpen] = useState(false), [uploading, setUploading] = useState(false), [percent, setPercent] = useState(0), [uploadError, setUploadError] = useState('');
   const [frozenTarget, setFrozenTarget] = useState(target), [file, setFile] = useState<File | null>(null), [uploaded, setUploaded] = useState<BusinessRelease | null>(null);
@@ -42,22 +44,22 @@ export function BusinessUpdatesPage({ data }: { data: BootstrapData }) {
   const listController = useRef<AbortController | null>(null);
   const load = async () => {
     listController.current?.abort(); const pending = new AbortController(); listController.current = pending; setLoading(true);
-    try { const rows = await businessApi.list(data.paginated ? { paginated: '1', page: String(page), pageSize: '10', ...target, electronMajor: String(target.electronMajor) } : undefined, pending.signal);
+    try { const rows = await businessApi.list(data.paginated ? { paginated: '1', page: String(page), pageSize: '10', ...target, electronMajor: String(target.electronMajor), channel } : { channel }, pending.signal);
       if (alive.current && !pending.signal.aborted) { setCatalog(rows); setLoadError(''); } }
     catch (error) { if (alive.current && !pending.signal.aborted) setLoadError(errorText(error)); }
     finally { if (alive.current && !pending.signal.aborted) setLoading(false); }
   };
   useEffect(() => { alive.current = true; return () => { alive.current = false; controller.current?.abort(); listController.current?.abort(); }; }, []);
-  useEffect(() => { void load(); return () => listController.current?.abort(); }, [data, target, page]);
+  useEffect(() => { void load(); return () => listController.current?.abort(); }, [data, target, page, channel]);
   const changeTarget = (patch: Partial<BusinessTarget>) => { setPage(1); setTarget(value => { const next = { ...value, ...patch }; if (next.platform === 'win32') { next.arch = 'x64'; next.variant = 'standard'; } else next.electronMajor = 44; return next; }); };
-  const begin = () => { setFrozenTarget({ ...target }); form.resetFields(); setFile(null); setUploaded(null); setUploadError(''); setPercent(0); setOpen(true); };
+  const begin = () => { setFrozenTarget({ ...target }); setFrozenChannel(channel); form.resetFields(); setFile(null); setUploaded(null); setUploadError(''); setPercent(0); setOpen(true); };
   const close = () => { if (uploading) controller.current?.abort(); else setOpen(false); };
   const upload = async () => {
     if (controller.current) return;
     let values: { version: string; notes?: string }; try { values = await form.validateFields(); } catch { return; }
     const invalid = businessFileError(file, values.version, frozenTarget); if (invalid) { setUploadError(invalid); return; }
     const pending = new AbortController(); controller.current = pending; setUploading(true); setPercent(0); setUploadError('');
-    try { const row = await uploadBusinessRelease(file!, { ...values, target: frozenTarget }, { signal: pending.signal, onProgress: value => { if (alive.current) setPercent(value); } });
+    try { const row = await uploadBusinessRelease(file!, { ...values, target: frozenTarget, channel: frozenChannel }, { signal: pending.signal, onProgress: value => { if (alive.current) setPercent(value); } });
       if (alive.current) { setUploaded(row); await load(); } } catch (error) { if (alive.current) setUploadError(errorText(error)); }
     finally { if (alive.current) setUploading(false); if (controller.current === pending) controller.current = null; }
   };
@@ -72,14 +74,16 @@ export function BusinessUpdatesPage({ data }: { data: BootstrapData }) {
       {canManage && row.status !== 'uploading' && <Button type="link" danger={row.enabled} disabled={!catalog.configured} onClick={() => { setPublishError(''); setChanging(row); }}>{row.enabled ? '下线' : '发布'}</Button>}</Space> },
   ];
   return <PageContainer title="业务更新包" subTitle="发布启动前更新的业务程序，保留用户授权、登录会话和本机数据">
+    <div className="release-target-picker"><Segmented<BusinessChannel> aria-label="业务发布通道" value={channel} disabled={open || Boolean(changing)} onChange={value => { setChannel(value); setPage(1); }} options={[{ label: '正式版', value: 'stable' }, { label: '内部试用', value: 'internal' }]} /></div>
+    {channel === 'internal' && <Alert className="page-notice" type="info" showIcon message="仅供内部试用客户端" description="与正式入口、版本记录及签名载荷独立。请上传明确标记为 internal 的业务包；正式客户端不会发现此通道。内部基础环境不足时不能发布，请先验证对应内部基础包。" />}
     <ReleaseTargetPicker target={target} disabled={open} onPlatformChange={platform => changeTarget({ platform })} onArchitectureChange={arch => changeTarget({ arch })} onVariantChange={variant => changeTarget({ variant })} />
     {target.platform === 'win32' && <div className="release-target-picker"><Segmented<22 | 44> aria-label="业务运行环境" disabled={open} value={target.electronMajor} onChange={electronMajor => changeTarget({ electronMajor })}
       options={[{ label: 'Windows 10/11 · Electron 44', value: 44 }, { label: 'Windows 7 · Electron 22', value: 22 }]} /></div>}
     {!loadError && <BusinessDistributionNotice catalog={catalog} />}
     {loadError && <Alert className="page-notice" type="error" showIcon message={loadError} action={<Button onClick={() => void load()}>重试</Button>} />}
-    <ProTable<BusinessRelease> loading={loading} key={JSON.stringify(target)} rowKey="id" headerTitle="业务版本记录" dataSource={businessReleasesForTarget(catalog.rows, target)} columns={columns} search={false} options={{ reload: () => void load() }} pagination={data.paginated ? { current: page, total: catalog.total, pageSize: 10, showSizeChanger: false, onChange: setPage } : { pageSize: 10 }} scroll={{ x: 1050 }}
+    <ProTable<BusinessRelease> loading={loading} key={channel + JSON.stringify(target)} rowKey="id" headerTitle="业务版本记录" dataSource={businessReleasesForTarget(catalog.rows, target, channel)} columns={columns} search={false} options={{ reload: () => void load() }} pagination={data.paginated ? { current: page, total: catalog.total, pageSize: 10, showSizeChanger: false, onChange: setPage } : { pageSize: 10 }} scroll={{ x: 1050 }}
       toolBarRender={() => canManage ? [<Button key="upload" type="primary" icon={<PlusOutlined />} onClick={begin}>上传业务包</Button>] : []} />
-    <Modal title={`上传业务包 · ${businessTargetLabel(frozenTarget)}`} width={700} open={open} onCancel={close} maskClosable={!uploading} keyboard={!uploading} destroyOnClose
+    <Modal title={`上传${frozenChannel === 'internal' ? '内部试用' : '正式'}业务包 · ${businessTargetLabel(frozenTarget)}`} width={700} open={open} onCancel={close} maskClosable={!uploading} keyboard={!uploading} destroyOnClose
       footer={uploaded ? [<Button key="close" onClick={close}>暂不发布</Button>, <Button key="publish" type="primary" disabled={!catalog.configured} onClick={() => { setOpen(false); setChanging(uploaded); setPublishError(''); }}>核对并发布</Button>]
         : [<Button key="cancel" onClick={close}>{uploading ? '取消上传' : '取消'}</Button>, <Button key="upload" type="primary" loading={uploading} onClick={() => void upload()}>上传并校验</Button>]}>
       {uploaded ? <><Alert type="success" showIcon message="业务包已校验 · 待发布" description="草稿保存在私有存储，发布后才会更新版本清单。请核对业务版本、最低基础版本和后台地址修订。" /><BusinessReleaseDetails release={uploaded} storageMode={catalog.storageMode} /></>

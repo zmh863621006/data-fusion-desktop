@@ -34,14 +34,21 @@ describe('one-window record delivery presentation', () => {
       <OneWindowDeliveryDescription deliveryMode="workbook" /><OneWindowUploadStatus batch={batch} deliveryMode="workbook" />
       <OneWindowBatchActions batch={batch} deliveryMode="workbook" allowExport retrying="" {...callbacks} />
     </>);
-    expect(html).toContain('生成 Excel'); expect(html).toContain('推送失败'); expect(html).toContain('打开文件夹'); expect(html).toContain('重新推送');
+    expect(html).toContain('生成 Excel'); expect(html).toContain('上传失败'); expect(html).toContain('打开文件夹'); expect(html).toContain('重新上传');
+    expect(html).not.toMatch(/OSS|推送至后台|入库/);
     expect(renderToStaticMarkup(<OneWindowDeliveryDescription />)).not.toContain('Excel');
   });
   it('keeps paused workbook batches visible and recoverable', () => {
     const paused = { ...batch, uploadStatus: 'paused' as const, uploadError: '授权恢复后将自动重试' };
     const html = renderToStaticMarkup(<><OneWindowUploadStatus batch={paused} deliveryMode="workbook" />
       <OneWindowBatchActions batch={paused} deliveryMode="workbook" allowExport retrying="" {...callbacks} /></>);
-    expect(html).toContain('推送已暂停'); expect(html).toContain('授权恢复后将自动重试');
-    expect(html).toContain('重新推送'); expect(html).toContain('打开文件夹');
+    expect(html).toContain('上传已暂停'); expect(html).toContain('授权恢复后将自动重试');
+    expect(html).toContain('重新上传'); expect(html).toContain('打开文件夹');
+  });
+  it('treats a zero-record workbook batch as no data without misleading success or retry actions', () => {
+    const empty = { ...batch, total: 0, uploadStatus: 'no-data' as const };
+    const html = renderToStaticMarkup(<><OneWindowUploadStatus batch={empty} deliveryMode="workbook" />
+      <OneWindowBatchActions batch={empty} deliveryMode="workbook" allowExport retrying="" {...callbacks} /></>);
+    expect(html).toContain('本次无数据'); expect(html).not.toMatch(/上传成功|重新上传|打开文件夹/);
   });
 });

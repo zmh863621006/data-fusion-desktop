@@ -1,3 +1,5 @@
+import { deviceProjection } from './device-status.mjs';
+
 export function pageOptions(params) {
   const integer = (name, fallback, max) => {
     const value = Number(params.get(name));
@@ -13,6 +15,7 @@ export function createManagementLists(db, describeUpdate) {
     CREATE INDEX IF NOT EXISTS updates_published_page ON updates(published_at DESC,id DESC);`);
   const licenseFrom = 'FROM licenses l JOIN customers c ON c.id=l.customer_id';
   const licenseFields = 'l.*,c.name customer_name,c.enabled customer_enabled';
+  const count = sql => db.prepare(sql).get().n;
   function list(kind, params) {
     const { page, pageSize } = pageOptions(params), clauses = [], args = [];
     const text = key => (params.get(key) ?? '').trim().slice(0, 200);
@@ -47,8 +50,13 @@ export function createManagementLists(db, describeUpdate) {
       else if (status) equal('l.status', 'status');
     } else if (kind === 'devices') {
       from = 'FROM devices d JOIN licenses l ON l.id=d.license_id JOIN customers c ON c.id=l.customer_id';
-      fields = 'd.*,c.name customer_name'; order = 'd.activated_at DESC,d.id DESC';
+      const projection = deviceProjection();
+      fields = projection.fields; order = 'd.activated_at DESC,d.id DESC';
       contains('c.name', 'customer_name'); contains('d.device_id', 'device_id'); equal('d.status', 'status'); equal('d.license_id', 'licenseId');
+      contains('d.note', 'note'); contains('d.business_version', 'business_version'); contains('d.shell_version', 'shell_version');
+      for (const key of ['platform','arch','update_state','update_error_code']) equal(`d.${key}`, key);
+      if (['valid','invalid'].includes(text('authorization_state'))) clauses.push(text('authorization_state') === 'valid' ? projection.valid : `NOT ${projection.valid}`);
+      if (text('online_state')) { clauses.push(`(${projection.onlineState})=?`); args.push(text('online_state')); }
     } else if (kind === 'updates') {
       from = 'FROM updates u LEFT JOIN update_artifacts a ON a.update_id=u.id'; fields = 'u.*'; order = 'u.published_at DESC,u.id DESC';
       contains('u.version', 'version'); contains('u.notes', 'notes');
@@ -61,18 +69,27 @@ export function createManagementLists(db, describeUpdate) {
     return { page, pageSize, total, rows: kind === 'updates' ? rows.map(describeUpdate) : rows };
   }
   function summary() {
-    const count = sql => db.prepare(sql).get().n;
     const latest = db.prepare("SELECT * FROM updates WHERE target_type='app' AND enabled=1 ORDER BY published_at DESC,id DESC LIMIT 1").get();
     const systemLicenseCounts = Object.fromEntries(db.prepare(`SELECT j.value id,count(*) n FROM licenses l,
       json_each(CASE WHEN json_valid(l.allowed_systems_json) THEN l.allowed_systems_json ELSE '[]' END) j GROUP BY j.value`).all().map(row => [row.id, row.n]));
     return {
       customers: count('SELECT count(*) n FROM customers'),
       activeLicenses: db.prepare(`SELECT count(*) n ${licenseFrom} WHERE l.status='active' AND c.enabled=1 AND l.expires_at>?`).get(Date.now()).n,
-      activeDevices: count("SELECT count(*) n FROM devices WHERE status='active'"),
+      ...deviceCounts(),
       enabledSystems: count('SELECT count(*) n FROM systems WHERE enabled=1'), systemLicenseCounts,
       recentLicenses: db.prepare(`SELECT ${licenseFields} ${licenseFrom} ORDER BY l.created_at DESC,l.id DESC LIMIT 6`).all(),
       latestRelease: latest ? describeUpdate(latest) : null,
     };
   }
-  return { list, summary };
+  function deviceCounts() {
+    const projection = deviceProjection(), from = 'FROM devices d JOIN licenses l ON l.id=d.license_id JOIN customers c ON c.id=l.customer_id';
+    return {
+      boundDevices: count("SELECT count(*) n FROM devices WHERE status='active'"),
+      activeDevices: count(`SELECT count(*) n ${from} WHERE ${projection.valid}`),
+      onlineDevices: count(`SELECT count(*) n ${from} WHERE ${projection.online}`),
+      revokedDevices: count("SELECT count(*) n FROM devices WHERE status='revoked'"),
+      offlineUnknownDevices: count(`SELECT count(*) n ${from} WHERE d.status='active' AND l.mode='offline'`),
+    };
+  }
+  return { list, summary, allDevices: () => db.prepare(`SELECT ${deviceProjection().fields} FROM devices d JOIN licenses l ON l.id=d.license_id JOIN customers c ON c.id=l.customer_id ORDER BY d.activated_at DESC,d.id DESC`).all() };
 }

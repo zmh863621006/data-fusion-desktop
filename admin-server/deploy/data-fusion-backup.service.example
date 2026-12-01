@@ -1,0 +1,21 @@
+[Unit]
+Description=Data Fusion consistent backup and isolated restore verification
+After=network.target
+
+[Service]
+Type=oneshot
+User=data-fusion
+Group=data-fusion
+WorkingDirectory=/opt/data-fusion
+EnvironmentFile=/etc/data-fusion/admin.env
+Environment=ADMIN_BACKUP_ENV_FILE=/etc/data-fusion/admin.env
+Environment=ADMIN_BACKUP_DIRECTORY=/var/lib/data-fusion/backups/daily
+Environment=ADMIN_BACKUP_RETENTION_DAYS=14
+Environment=ADMIN_BACKUP_MAX_COPIES=14
+ExecStart=/usr/bin/node /opt/data-fusion/admin-server/backup.mjs --scheduled
+TimeoutStartSec=6h
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/data-fusion

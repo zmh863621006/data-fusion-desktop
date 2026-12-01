@@ -10,6 +10,8 @@ import { createBusinessReleases } from './business-releases.mjs';
 import { createOneWindowUploads } from './one-window-uploads.mjs';
 import { createReturnBatches } from './return-batches.mjs';
 import { createManagementLists } from './management-lists.mjs';
+import { saveDeviceHeartbeat } from './device-status.mjs';
+import { operationsSnapshot } from './operations.mjs';
 import { releaseTarget, RELEASE_VERSION_PATTERN } from './update-filenames.mjs';
 import { establishmentImporterFromEnv } from './establishment-oss-import.mjs';
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -106,6 +108,8 @@ addColumn('system_matters', 'department_id', 'TEXT');
 addColumn('system_matters', 'department_name', 'TEXT');
 addColumn('system_matters', 'department_order', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('system_matters', 'matter_order', 'INTEGER NOT NULL DEFAULT 0');
+for (const field of ['note','business_version','shell_version','platform','arch','update_state','update_error_code']) addColumn('devices', field, "TEXT NOT NULL DEFAULT ''");
+addColumn('devices', 'client_reported_at', 'INTEGER');
 function transaction(work) {
   database.exec('BEGIN IMMEDIATE');
   try { const value = work(); database.exec('COMMIT'); return value; }
@@ -403,6 +407,16 @@ const returnBatches = createReturnBatches(database, { transaction, authorize: au
 const managementLists = createManagementLists(database, updateReleases.describe);
 async function api(request, response, url) {
   if (request.method === 'GET' && url.pathname === '/api/health') return json(response,200,{status:'ok'});
+  if (request.method === 'GET' && url.pathname === '/api/admin/operations') {
+    const user = requireAdmin(request, response); if (!user) return;
+    security.limit(`operations:${user.id}`,6,60_000);
+    const snapshot = await operationsSnapshot({ database, dataPath,
+      backupStatusPath: options.backupStatusPath ?? process.env.ADMIN_BACKUP_STATUS_PATH,
+      ossConfigured: Boolean(oneWindowUploads?.configured || options.businessOssStorage || options.updateOssStorage || dataPath !== ':memory:' && existsSync(join(dirname(dataPath),'business-oss.secure.json'))), ...(options.operationsDisk ? {disk:options.operationsDisk} : {}) });
+    const fresh = currentUser(request);
+    if (!fresh || fresh.id !== user.id || fresh.role !== user.role) return json(response,401,{error:'登录会话已变更，请重新登录'});
+    return json(response,200,{...snapshot,oss:{...snapshot.oss,required:!intranet}});
+  }
   if (request.method === 'GET' && url.pathname === '/api/returns/capabilities') return json(response, 200, { schema: 1, enabled: returnUploadsEnabled });
   if (url.pathname.startsWith('/api/returns/')) {
     if (!returnUploadsEnabled) return json(response, 503, { error: '回流数据接收尚未启用' });
@@ -600,7 +614,7 @@ async function api(request, response, url) {
       tools: toolCatalog,
       systems: all('SELECT * FROM systems ORDER BY name'), matters: all('SELECT * FROM system_matters ORDER BY system_id,department_order,matter_order,name'), customers: all('SELECT * FROM customers ORDER BY created_at DESC'),
       licenses: all(`SELECT l.*,c.name customer_name FROM licenses l JOIN customers c ON c.id=l.customer_id ORDER BY l.created_at DESC`),
-      devices: all(`SELECT d.*,c.name customer_name FROM devices d JOIN licenses l ON l.id=d.license_id JOIN customers c ON c.id=l.customer_id ORDER BY d.activated_at DESC`),
+      devices: managementLists.allDevices(),
       updates: all('SELECT * FROM updates ORDER BY published_at DESC').map(updateReleases.describe), audits: all('SELECT * FROM admin_audit_events ORDER BY created_at DESC LIMIT 200'),
     });
   }
@@ -754,6 +768,15 @@ async function api(request, response, url) {
     if (!database.prepare("UPDATE devices SET status='revoked' WHERE id=? AND status='active'").run(deviceMatch[1]).changes) return json(response, 404, { error: '设备不存在或已停用' });
     audit(user, 'device.revoked', 'device', deviceMatch[1]); return json(response, 200, { ok: true });
   }
+  const deviceNoteMatch = /^\/api\/admin\/devices\/([^/]+)$/.exec(url.pathname);
+  if (request.method === 'PATCH' && deviceNoteMatch) {
+    const user = requireAdmin(request,response); if (!user) return;
+    const body = await readJson(request);
+    if (!body || Object.keys(body).some(key => key !== 'note') || typeof body.note !== 'string' || [...body.note.trim()].length > 120 || /[\x00-\x1f\x7f]/.test(body.note)) return json(response,400,{error:'设备备注须为120字以内的单行文字'});
+    if (!database.prepare('UPDATE devices SET note=? WHERE id=?').run(body.note.trim(),deviceNoteMatch[1]).changes) return json(response,404,{error:'设备不存在'});
+    audit(user,'device.note_updated','device',deviceNoteMatch[1]);
+    return json(response,200,{ok:true});
+  }
   const licenseMatch = url.pathname.match(/^\/api\/admin\/licenses\/([^/]+)\/revoke$/);
   if (request.method === 'POST' && licenseMatch) {
     const user = requireAdmin(request, response); if (!user) return;
@@ -822,6 +845,7 @@ async function api(request, response, url) {
     if (!row || row.code_revoked || !row.customer_enabled || (row.used_at && row.used_device_id !== deviceId) || row.mode !== 'online' || row.status !== 'active' || row.expires_at <= Date.now()) return json(response, 403, { error: '激活码无效、已使用或授权已过期' });
     if (row.used_at) {
       if (!database.prepare("SELECT id FROM devices WHERE license_id=? AND device_id=? AND status='active'").get(row.id, deviceId)) return json(response, 403, { error: '设备已停用，请申请新激活码' });
+      saveDeviceHeartbeat(database,database.prepare('SELECT id FROM devices WHERE license_id=? AND device_id=?').get(row.id,deviceId).id,body.clientInfo);
       return json(response, 200, signedEnvelope(licenseGrant(row, { id: row.customer_id_value, name: row.customer_name }, deviceId)));
     }
     const existing = database.prepare("SELECT * FROM devices WHERE license_id=? AND status='active'").all(row.id);
@@ -832,6 +856,7 @@ async function api(request, response, url) {
       database.prepare("INSERT INTO devices(id,license_id,device_id,activated_at,last_seen_at) VALUES(?,?,?,?,?) ON CONFLICT(license_id,device_id) DO UPDATE SET status='active',last_seen_at=excluded.last_seen_at").run(deviceRecordId, row.id, deviceId, Date.now(), Date.now());
       database.prepare('UPDATE activation_codes SET used_at=?,used_device_id=? WHERE id=?').run(Date.now(), deviceId, row.code_id); database.exec('COMMIT');
     } catch (error) { database.exec('ROLLBACK'); throw error; }
+    saveDeviceHeartbeat(database,deviceRecordId,body.clientInfo);
     const customer = { id: row.customer_id_value, name: row.customer_name };
     return json(response, 200, signedEnvelope(licenseGrant(row, customer, deviceId)));
   }
@@ -839,7 +864,7 @@ async function api(request, response, url) {
     const body = await readJson(request); verifyClientProof(body);
     const row = database.prepare(`SELECT l.*,c.id customer_id_value,c.name customer_name,d.id device_record_id FROM licenses l JOIN customers c ON c.id=l.customer_id JOIN devices d ON d.license_id=l.id WHERE l.id=? AND d.device_id=? AND d.status='active'`).get(String(body.licenseId ?? ''), String(body.deviceId ?? ''));
     if (!row || row.mode !== 'online' || row.status !== 'active' || row.expires_at <= Date.now() || !database.prepare('SELECT id FROM customers WHERE id=? AND enabled=1').get(row.customer_id)) return json(response, 403, { error: '授权已失效或客户已停用' });
-    database.prepare('UPDATE devices SET last_seen_at=? WHERE id=?').run(Date.now(), row.device_record_id);
+    saveDeviceHeartbeat(database,row.device_record_id,body.clientInfo);
     return json(response, 200, signedEnvelope(licenseGrant(row, { id: row.customer_id_value, name: row.customer_name }, body.deviceId)));
   }
   if (request.method === 'GET' && url.pathname === '/api/updates/manifest') return json(response,403,{error:'更新查询需要设备签名授权，请升级客户端',code:'DEVICE_PROOF_REQUIRED'});

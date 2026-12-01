@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Data Fusion backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 Asia/Shanghai
+Persistent=true
+RandomizedDelaySec=10m
+Unit=data-fusion-backup.service
+
+[Install]
+WantedBy=timers.target

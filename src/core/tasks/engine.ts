@@ -1,6 +1,11 @@
 import { DEFAULT_APP_SETTINGS } from '../settings/types';
 
-export type TaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+export type TaskStatus = 'queued' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
+
+/** The executor yielded to a human prerequisite; its work has not completed. */
+export class TaskPausedError extends Error {
+  constructor(message: string) { super(message); this.name = 'TaskPausedError'; }
+}
 
 export interface TaskProgress {
   current: number;
@@ -278,9 +283,10 @@ export class TaskEngine {
         }
         task.status = 'completed';
       } catch (error) {
-        task.status = controller.signal.aborted ? 'cancelled' : 'failed';
+        task.status = controller.signal.aborted ? 'cancelled' : error instanceof TaskPausedError ? 'paused' : 'failed';
         task.error = error instanceof Error ? error.message : String(error);
         if (controller.signal.aborted) task.progress = { ...task.progress, message: '任务已取消' };
+        else if (task.status === 'paused') task.progress = { ...task.progress, message: task.error };
       }
       task.finishedAt = Date.now();
       await this.persist(entry);

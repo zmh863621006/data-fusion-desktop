@@ -41,4 +41,11 @@ describe('business update management', () => {
     control.abort(); await expect(pending).rejects.toMatchObject({ code: 'UPLOAD_CANCELLED' }); FakeXHR.instances[0].respond(201, row);
     expect(FakeXHR.instances).toHaveLength(1);
   });
+  it('keeps a frozen internal upload channel and rejects a stable acknowledgment', async () => {
+    const values={version:'1.1.0',target:defaultBusinessTarget,channel:'internal' as const};
+    const pending=uploadBusinessRelease(file,values),xhr=FakeXHR.instances[0];
+    expect(new URL(xhr.url,'https://backend.example.invalid').searchParams.get('channel')).toBe('internal');
+    xhr.respond(201,row);await expect(pending).rejects.toMatchObject({status:502});
+    expect(businessReleasesForTarget([row,{...row,id:'trial',channel:'internal'}],defaultBusinessTarget,'internal').map(r=>r.id)).toEqual(['trial']);
+  });
 });

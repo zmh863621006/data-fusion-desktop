@@ -18,7 +18,23 @@ import type { AppSettings } from '../core/settings/types';
 import type { OneWindowState, OneWindowPlan, OneWindowBatch } from '../core/one-window/types';
 
 const desktopApi = {
+  maintenance: {
+    state: (): Promise<import('../core/maintenance/types').LocalMaintenanceState> => ipcRenderer.invoke(IPC_CHANNELS.maintenanceState),
+    backup: (): Promise<import('../core/maintenance/types').LocalMaintenanceState> => ipcRenderer.invoke(IPC_CHANNELS.maintenanceBackup),
+    automatic: (enabled:boolean): Promise<import('../core/maintenance/types').LocalMaintenanceState> => ipcRenderer.invoke(IPC_CHANNELS.maintenanceAutomatic,enabled),
+    exportBackup: (id:string): Promise<{path:string}|null> => ipcRenderer.invoke(IPC_CHANNELS.maintenanceExport,id),
+    previewRestore: (): Promise<import('../core/maintenance/types').RestorePreview|null> => ipcRenderer.invoke(IPC_CHANNELS.maintenancePreviewRestore),
+    restore: (id:string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.maintenanceRestore,id),
+    archive: (days:number): Promise<{removedTasks:number;backupId:string}> => ipcRenderer.invoke(IPC_CHANNELS.maintenanceArchive,days),
+  },
+  support: {
+    inspect: (): Promise<import('../core/diagnostics/support').SupportReport> => ipcRenderer.invoke(IPC_CHANNELS.supportInspect),
+    exportPackage: (): Promise<{path:string;files:number;entries:number}|null> => ipcRenderer.invoke(IPC_CHANNELS.supportExport),
+  },
   rentalIntake: {
+    restoreDraft: (matterId:import('../core/rental-intake/types').RentalIntakeMatterId): Promise<import('../core/rental-intake/workflow-types').RentalIntakeDraft|null> => ipcRenderer.invoke(IPC_CHANNELS.rentalDraftRestore,matterId),
+    saveDraft: (input:import('../core/rental-intake/workflow-types').RentalIntakeDraftInput): Promise<{savedAt:number;expiresAt:number}> => ipcRenderer.invoke(IPC_CHANNELS.rentalDraftSave,input),
+    clearDraft: (matterId:import('../core/rental-intake/types').RentalIntakeMatterId): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.rentalDraftClear,matterId),
     importWord: (matterId: import('../core/rental-intake/types').RentalIntakeMatterId): Promise<import('../core/rental-intake/workflow-types').RentalImportPreview | null> => ipcRenderer.invoke(IPC_CHANNELS.rentalIntakeImport, matterId),
     create: (input: import('../core/rental-intake/workflow-types').RentalIntakeCreate): Promise<import('../core/rental-intake/workflow-types').RentalIntakeJob> => ipcRenderer.invoke(IPC_CHANNELS.rentalIntakeCreate, input),
     state: (matterId: import('../core/rental-intake/types').RentalIntakeMatterId, page = 1): Promise<import('../core/rental-intake/workflow-types').RentalIntakeState> => ipcRenderer.invoke(IPC_CHANNELS.rentalIntakeState, matterId, page),
@@ -89,6 +105,7 @@ const desktopApi = {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.tasksList),
     page: (query: TaskHistoryQuery): Promise<{ rows: RuntimeTask[]; total: number }> => ipcRenderer.invoke(IPC_CHANNELS.tasksPage, query),
     cancel: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.taskCancel, id),
+    resume: (id:string):Promise<{taskId:string}> => ipcRenderer.invoke(IPC_CHANNELS.taskResume,id),
     output: (id: string, page = 1, pageSize = 100, keyword?: string) => ipcRenderer.invoke(IPC_CHANNELS.taskOutput, id, page, pageSize, keyword),
     exportOutput: (id: string, keyword?: string, target?: GovernmentExportTarget): Promise<ExportResult | null> => ipcRenderer.invoke(IPC_CHANNELS.taskOutputExport, id, keyword, target),
   },

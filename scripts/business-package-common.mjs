@@ -46,6 +46,14 @@ export function checkedFeed(value) {
   assert(url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash && url.pathname.endsWith('/'), 'Feed base must be a stable HTTPS directory');
   return url.href;
 }
+export function checkedChannel(value = 'stable') {
+  assert(['stable', 'internal'].includes(value), 'Invalid business release channel'); return value;
+}
+export function channelFeed(base, channel = 'stable') {
+  channel = checkedChannel(channel); base = checkedFeed(base);
+  if (channel === 'internal') return base.endsWith('/channels/internal/') ? base : base + 'channels/internal/';
+  assert(!base.includes('/channels/internal/'), 'Stable builds must not use the internal feed'); return base;
+}
 export async function ordinary(path, directory = false) {
   const info = await lstat(path);
   assert(!info.isSymbolicLink(), 'Linked path is forbidden');

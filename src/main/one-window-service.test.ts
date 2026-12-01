@@ -92,6 +92,62 @@ describe('one-window local collection and direct-upload lifecycle', () => {
     vi.restoreAllMocks();
   });
 
+  it('records zero rows as a normal no-data collection and never creates or retransmits an empty workbook', async () => {
+    rows=[];
+    const createWorkbook=vi.spyOn(workbooks,'createOneWindowWorkbook');
+    const task=await service.run(matterId,filters);
+    expect(task.status).toBe('completed');expect(task.result).toMatchObject({total:0,uploadStatus:'no-data'});
+    expect((await service.state(matterId)).batches[0]).toMatchObject({total:0,fileName:'',filePath:'',uploadStatus:'no-data'});
+    expect(createWorkbook).not.toHaveBeenCalled();expect(upload).not.toHaveBeenCalled();
+    await expect(readdir(join(directory,'exports'))).rejects.toMatchObject({code:'ENOENT'});
+    await database.run("UPDATE one_window_batches SET upload_status='failed',upload_error='旧空文件失败' WHERE task_id=?",[task.id]);
+    await service.initialize();now+=600_000;await service.tick();
+    expect(await service.retry(task.id)).toMatchObject({uploadStatus:'no-data',uploadError:null});
+    expect(upload).not.toHaveBeenCalled();expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts a due collection while a previous file retry waits on the network, and drains that retry on shutdown',async()=>{
+    upload.mockRejectedValueOnce(new Error('合成上传失败'));
+    const previous=await service.run(matterId,filters);
+    let release!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    upload.mockImplementationOnce(async({taskId},signal:AbortSignal)=>{
+      await gate;signal.throwIfAborted();return{uploadId:taskId};
+    });
+    await service.savePlan(matterId,{schedule:{enabled:true,intervalMinutes:1},filters});now+=301_000;
+    try{
+      await service.tick();
+      await vi.waitFor(()=>expect(query).toHaveBeenCalledTimes(2));
+      await waitUntilIdle();
+      expect((await service.state(matterId)).batches.find(batch=>batch.taskId===previous.id)?.uploadStatus).toBe('uploading');
+    }finally{release();}
+    await vi.waitFor(async()=>expect((await service.state(matterId)).batches.find(batch=>batch.taskId===previous.id)?.uploadStatus).toBe('uploaded'));
+  });
+
+  it('resolves rolling dates for each scheduled occurrence and persists the actual batch range',async()=>{
+    await service.savePlan(matterId,{schedule:{enabled:true,intervalMinutes:1,rangeMode:'yesterday'},filters:{...filters,dateType:'received'}});
+    now+=61_000;await service.tick();await waitUntilIdle();
+    expect(query.mock.calls[0][0].filters).toMatchObject({dateType:'received',startDate:'2026-11-23',endDate:'2026-11-23'});
+    expect((await service.state(matterId)).batches[0].queryFilters).toMatchObject({startDate:'2026-11-23',endDate:'2026-11-23'});
+    now+=86400_000;await service.tick();await waitUntilIdle();
+    expect(query.mock.calls[1][0].filters).toMatchObject({startDate:'2026-11-24',endDate:'2026-11-24'});
+    expect((await service.plan(matterId)).lastSuccessDate).toBe('2026-11-24');
+    await service.stop();await database.close();await open();
+    expect((await service.plan(matterId)).lastSuccessDate).toBe('2026-11-24');
+  });
+
+  it('advances since-success coverage only after complete source results and includes its last covered day',async()=>{
+    const initial={...filters,dateType:'finished',startDate:'2026-11-20',endDate:'2026-11-21'};
+    await service.run(matterId,initial);
+    expect((await service.plan(matterId)).lastSuccessDate).toBe('2026-11-21');
+    rows=[{...sample(2),detailStatus:'partial'}];await service.run(matterId,{...initial,endDate:'2026-11-23'});
+    expect((await service.plan(matterId)).lastSuccessDate).toBe('2026-11-21');
+    await service.savePlan(matterId,{schedule:{enabled:true,intervalMinutes:1,rangeMode:'since-success'},filters:initial});
+    rows=[];now+=61_000;await service.tick();await waitUntilIdle();
+    expect(query.mock.calls[2][0].filters).toMatchObject({startDate:'2026-11-21',endDate:'2026-11-24'});
+    expect((await service.plan(matterId)).lastSuccessDate).toBe('2026-11-24');
+  });
+
   it('uploads every row in a batch larger than the UI page limit and retains exact batch snapshots', async () => {
     rows = Array.from({ length: 503 }, (_, index) => sample(index));
     const task = await service.run(matterId, filters);
@@ -173,13 +229,13 @@ describe('one-window local collection and direct-upload lifecycle', () => {
     expect(await database.get('SELECT upload_status,attempted_at,upload_error FROM one_window_batches WHERE task_id=?', [first.id]))
       .toMatchObject({ upload_status: 'paused', attempted_at: now, upload_error: expect.stringContaining('授权恢复后将自动重试') });
     await service.tick();
-    expect((await service.state(secondMatter)).batches[0]).toMatchObject({ taskId: second.id, uploadStatus: 'uploaded' });
+    await vi.waitFor(async () => { await service.tick(); expect((await service.state(secondMatter)).batches[0]).toMatchObject({ taskId: second.id, uploadStatus: 'uploaded' }); });
     expect(upload).toHaveBeenCalledTimes(3);
     await service.stop(); await database.close(); await open({ plugin: twoMatters });
     authorize.mockResolvedValue(undefined);
     now += 5 * 60_000 + 1;
     await service.tick();
-    expect((await service.state(matterId)).batches[0]).toMatchObject({ taskId: first.id, uploadStatus: 'uploaded', uploadError: null });
+    await vi.waitFor(async () => expect((await service.state(matterId)).batches[0]).toMatchObject({ taskId: first.id, uploadStatus: 'uploaded', uploadError: null }));
     expect(upload).toHaveBeenCalledTimes(4);
     expect(upload.mock.calls[3][0].bytes).toEqual(original);
     expect(query).toHaveBeenCalledTimes(2);

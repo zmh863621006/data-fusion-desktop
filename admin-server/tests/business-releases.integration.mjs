@@ -95,6 +95,36 @@ test('business ASAR draft is private and publication writes a durable signed OSS
   const after = await f.api('/api/admin/bootstrap'); for (const name of ['customers', 'licenses', 'devices', 'updates']) assert.deepEqual(after.body[name], initial.body[name]);
   assert.equal((await f.upload()).status, 409);
 });
+test('internal trial packages are signed, listed and published independently and cannot be mistaken for stable uploads', async t => {
+  const f = await fixture(t), internalMetadata = { ...metadata(), channel: 'internal' };
+  const trial = await f.upload('1.1.0', { query: { channel: 'internal' }, metadata: internalMetadata });
+  assert.equal(trial.status,201,JSON.stringify(trial.body));assert.equal(trial.body.channel,'internal');
+  assert(trial.body.feedUrl.includes('/channels/internal/'));
+  const stable = await f.upload();assert.equal(stable.status,201,JSON.stringify(stable.body));
+  assert.equal((await f.api('/api/admin/business-releases')).body.rows.length,1);
+  assert.equal((await f.api('/api/admin/business-releases?channel=internal&paginated=1')).body.total,1);
+  assert.equal((await f.publish(trial.body.id)).status,200);
+  const trialEntry=[...f.oss.objects].find(([key])=>key.includes('/channels/internal/')&&key.endsWith('/latest.json'));
+  assert(trialEntry);const signed=JSON.parse(trialEntry[1].body),payload=JSON.parse(Buffer.from(signed.payload,'base64url'));
+  assert.equal(payload.channel,'internal');assert(payload.url.includes('/channels/internal/'));
+  assert.equal((await f.publish(stable.body.id)).status,200);
+  assert([...f.oss.objects.keys()].some(key=>!key.includes('/channels/internal/')&&key.endsWith('/latest.json')));
+  assert.equal((await f.upload('1.1.1',{metadata:{...metadata('1.1.1'),channel:'internal'}})).status,400);
+  assert.equal((await f.upload('1.1.1',{query:{channel:'internal'}})).status,400);
+  assert.equal((await f.api('/api/admin/business-releases?channel=unknown')).status,400);
+});
+test('raising the minimum shell version is blocked until a matching published managed installer exists', async t => {
+ const f=await fixture(t),draft=await f.upload('1.2.0',{metadata:{...metadata('1.2.0'),minShellVersion:'1.2.0'}});
+ assert.equal(draft.status,201);assert.equal((await f.publish(draft.body.id)).status,409);
+ const db=new DatabaseSync(f.dataPath),id='installer-fixture';
+ try{
+  db.prepare("INSERT INTO updates(id,target_type,version,url,sha256,published_at,enabled,platform,arch,variant) VALUES(?,'app','1.2.0','https://updates.example.invalid/base.exe',?,1,1,'win32','x64','standard')").run(id,'a'.repeat(64));
+  db.prepare("INSERT INTO update_artifacts(update_id,version,storage_name,file_name,state,created_at,published_once,bytes,sha256,platform,arch,variant) VALUES(?,'1.2.0','fixture.exe','fixture.exe','ready',1,1,100,?,'win32','x64','standard')").run(id,'a'.repeat(64));
+ }finally{db.close();}
+ assert.equal((await f.publish(draft.body.id)).status,200);
+ const trial=await f.upload('1.2.0',{query:{channel:'internal'},metadata:{...metadata('1.2.0'),channel:'internal',minShellVersion:'1.2.0'}});
+ assert.equal(trial.status,201);const blocked=await f.publish(trial.body.id);assert.equal(blocked.status,409);assert.match(blocked.body.error,/内部基础包/);
+});
 
 test('business channels isolate Win7, modern Windows, ordinary ARM64 and Kirin990; only the channel head is forced', async t => {
   const f = await fixture(t);

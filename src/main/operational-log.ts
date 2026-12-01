@@ -12,11 +12,14 @@ function localDate(value = new Date()): string {
 }
 
 export function redactOperationalLogText(value: string): string {
+  if (value.includes('RSA-SHA256') && /["']payload["']\s*:/.test(value) && /["']signature["']\s*:/.test(value)) return '[包含签名凭据的内容已隐藏]';
   return value
     .replace(/(authorization\s*[:=]\s*bearer\s+)[^\s,;]+/gi, '$1[REDACTED]')
     .replace(/(cookie\s*[:=]\s*)[^\r\n]+/gi, '$1[REDACTED]')
     .replace(/((?:LSID|sid|lid|password|token|secret)["']?\s*[=:]\s*["']?)[^\s&;,"']+/gi, '$1[REDACTED]')
-    .replace(/DFL1\.[A-Za-z0-9._~-]+/g, 'DFL1.[REDACTED]');
+    .replace(/((?:access[-_]?token|refresh[-_]?token|accesskey(?:id|secret)?|api[-_]?key|x-api-key|x-import-key|x-oss-signature|x-oss-security-token|securitytoken|sso_code|store_code|pdata|plainpass|otp|captcha)["']?\s*[=:]\s*["']?)[^\s&;,"']+/gi, '$1[REDACTED]')
+    .replace(/DFL1\.[A-Za-z0-9._~-]+/g, 'DFL1.[REDACTED]')
+    .replace(/DFA-[A-Z0-9]+/g, 'DFA-[REDACTED]');
 }
 
 function formatValue(value: unknown): string {
@@ -28,7 +31,7 @@ function formatValue(value: unknown): string {
   try {
     const seen = new WeakSet<object>();
     return redactOperationalLogText(JSON.stringify(value, (key, item: unknown) => {
-      if (/^(password|token|cookie|sid|lid|authorization|secret|licenseKey|activationKey)$/i.test(key)) {
+      if (/^(password|token|cookie|sid|lid|authorization|secret|licenseKey|activationKey|proof|envelope|signature|access[-_]?token|refresh[-_]?token|accesskey(?:id|secret)?|api[-_]?key|x-api-key|x-import-key|x-oss-signature|x-oss-security-token|securitytoken|sso_code|store_code|pdata|plainpass|otp|captcha)$/i.test(key)) {
         return '[REDACTED]';
       }
       if (typeof item === 'object' && item !== null) {
@@ -150,7 +153,12 @@ export class OperationalLogService {
     try {
       return readdirSync(this.directory)
         .filter((file) => /^app-\d{4}-\d{2}-\d{2}(?:-\d+)?\.jsonl$/.test(file))
-        .sort((left, right) => right.localeCompare(left));
+        .sort((left, right) => {
+          const date = right.slice(4, 14).localeCompare(left.slice(4, 14));
+          if (date) return date;
+          const volume = (name: string) => Number(/-(\d+)\.jsonl$/.exec(name)?.[1] ?? 0);
+          return volume(right) - volume(left);
+        });
     } catch {
       return [];
     }

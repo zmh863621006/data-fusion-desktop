@@ -91,7 +91,8 @@ export async function querySpecialEquipment(client: EquipmentRead, kind: Equipme
   const revision = client.apiCredentials().revision;
   const found = new Map<string, EquipmentRow>();
   const add = (row: EquipmentRow) => {
-    const key = String(row.sourceRecordId);
+    const key = sourceText(row.sourceRecordId);
+    if (!key) throw sourceFailure('特种设备采集记录缺少稳定业务编号，请重新采集');
     const existing = found.get(key);
     if (existing && JSON.stringify(existing) !== JSON.stringify(row)) throw sourceFailure('同一特种设备记录内容不一致，请在原系统核对');
     found.set(key, row);
@@ -102,6 +103,15 @@ export async function querySpecialEquipment(client: EquipmentRead, kind: Equipme
     signal?.throwIfAborted();
     const date = new Date(day).toISOString().slice(0, 10);
     onProgress?.({ current: (day - firstDay) / DAY, total: days, message: `正在回流 ${date}，已获取 ${found.size} 条` });
+    const cached = await context.checkpoint?.load(date);
+    signal?.throwIfAborted();
+    if (cached !== null && cached !== undefined) {
+      for (const row of cached) { signal?.throwIfAborted(); add(row); }
+      onProgress?.({ current: (day - firstDay) / DAY + 1, total: days, message: `已恢复 ${date} 的完整采集结果，累计 ${found.size} 条` });
+      continue;
+    }
+    const dailyRows = new Map<string, EquipmentRow>();
+    const addDaily = (row: EquipmentRow) => { add(row); dailyRows.set(String(row.sourceRecordId), row); };
     const applications = await client.applications(revision, kind, date, city, signal);
     for (const application of applications) {
       signal?.throwIfAborted();
@@ -112,14 +122,17 @@ export async function querySpecialEquipment(client: EquipmentRead, kind: Equipme
         if (!equipment.length) throw sourceFailure('使用登记办件未返回关联设备，请在原系统核对后重试');
         const documents = await client.registrationDocuments(revision, application, signal);
         const document = approvedDocument(documents);
-        for (const item of equipment) add(registrationRow(application, item, document, city));
+        for (const item of equipment) addDaily(registrationRow(application, item, document, city));
       } else {
         const documents = await client.personnelDocuments(revision, application, signal);
         if (documents.some(document => /不准予行政许可决定书|不予行政许可决定书/.test(sourceText(document.fileName)))) continue;
         const details = await client.personnelDetails(revision, application, signal);
-        add(personnelRow(application, details, documents, city));
+        addDaily(personnelRow(application, details, documents, city));
       }
     }
+    signal?.throwIfAborted();
+    await context.checkpoint?.save(date, [...dailyRows.values()]);
+    signal?.throwIfAborted();
   }
   client.assertSession(revision);
   return { rows: [...found.values()], total: found.size, page: 1, pageSize: context.pageSize };

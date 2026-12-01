@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type { DatabaseDriver } from '../core/storage/database';
-import type { TaskEngine, TaskContext, RuntimeTask } from '../core/tasks/engine';
+import { TaskPausedError, type TaskEngine, type TaskContext, type RuntimeTask } from '../core/tasks/engine';
 import { isRentalIntakeMatter, normalizeRentalIntakeData, validateRentalIntakeData, RENTAL_INTAKE_MATTERS, RENTAL_INTAKE_SYSTEM_ID } from '../core/rental-intake/schema';
 import type { RentalIntakeMatterId } from '../core/rental-intake/types';
 import { parseRentalWord } from '../core/rental-intake/word';
-import type { RentalImportPreview, RentalIntakeCreate, RentalIntakeJob, RentalIntakePhase, RentalIntakeStep } from '../core/rental-intake/workflow-types';
+import type { RentalImportPreview, RentalIntakeCreate, RentalIntakeJob, RentalIntakePhase, RentalIntakeStep,
+  RentalIntakeDraft, RentalIntakeDraftInput, RentalIntakeDraftStore } from '../core/rental-intake/workflow-types';
 import type { RentalIntakeSource, RentalIntakeSourceState } from './rental-intake-source';
 
 interface StoredJob {
@@ -18,6 +19,7 @@ interface Options {
   authorize(matterId: RentalIntakeMatterId): Promise<unknown>;
   session(): Promise<{ status: string }>;
   businessOperation<T>(operation: () => Promise<T>): Promise<T>;
+  draftStore?: RentalIntakeDraftStore;
 }
 const active = ['queued', 'running', 'waiting-login'];
 const stepDefinitions = [
@@ -68,6 +70,54 @@ export class RentalIntakeService {
     this.imports.set(preview.importId, { matterId: id, preview, expires: Date.now() + 60 * 60_000 });
     return structuredClone(preview);
   }
+  async restoreDraft(matterInput: unknown): Promise<RentalIntakeDraft | null> {
+    const id = matter(matterInput); await this.options.authorize(id);
+    const saved = await this.options.draftStore?.load(id);
+    if (!saved) return null;
+    if (saved.version !== 1 || saved.matterId !== id || !Number.isSafeInteger(saved.expiresAt) || saved.expiresAt <= Date.now()) {
+      await this.options.draftStore?.clear(id); return null;
+    }
+    const data = normalizeRentalIntakeData(id, saved.input.data);
+    const input = this.draftFields({ ...saved.input, matterId: id, importId: '' });
+    const preview: RentalImportPreview = { importId: randomUUID(), fileName: basename(saved.preview.fileName), data,
+      issues: validateRentalIntakeData(id, data), warnings: Array.isArray(saved.preview.warnings) ? saved.preview.warnings.filter(x => typeof x === 'string').slice(0,100) : [] };
+    for (const [key, value] of this.imports) if (value.expires < Date.now()) this.imports.delete(key);
+    if (this.imports.size >= 8) this.imports.delete(this.imports.keys().next().value!);
+    this.imports.set(preview.importId, { matterId: id, preview, expires: Date.now() + 60 * 60_000 });
+    return { preview: structuredClone(preview), input: { ...input, data }, savedAt: saved.savedAt, expiresAt: saved.expiresAt };
+  }
+  private draftFields(value: RentalIntakeDraftInput): Omit<RentalIntakeDraftInput, 'matterId' | 'importId'> {
+    const id = matter(value.matterId), data = normalizeRentalIntakeData(id, value.data);
+    if (!['','landlord','tenant'].includes(value.applicantSide) || !Number.isSafeInteger(value.applicantIndex)
+      || value.applicantIndex < 0 || value.applicantIndex > 49) throw new Error('申请主体草稿格式无效');
+    if (!value.baseExtra || typeof value.baseExtra !== 'object' || Array.isArray(value.baseExtra)) throw new Error('申请人补充信息草稿无效');
+    const baseExtra: Record<string,string> = {};
+    for (const [key, text] of Object.entries(value.baseExtra)) {
+      if (!['legalPerson','certificateNo','handlerName','handlerPhone','handlerID'].includes(key)
+        || typeof text !== 'string' || text.length > 500 || /[\x00-\x08\x0e-\x1f]/.test(text)) throw new Error('申请人补充信息草稿无效');
+      baseExtra[key] = text;
+    }
+    return { data, applicantSide: value.applicantSide, applicantIndex: value.applicantIndex, baseExtra };
+  }
+  saveDraft(input: unknown): Promise<{ savedAt: number; expiresAt: number }> {
+    return this.serial(async () => {
+      if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('申请表草稿格式无效');
+      const value = input as RentalIntakeDraftInput;
+      const id = matter(value?.matterId); await this.options.authorize(id);
+      if (!this.options.draftStore) throw new Error('本机草稿保护尚未就绪');
+      const imported = this.imports.get(value.importId);
+      if (!imported || imported.matterId !== id) throw new Error('导入记录不存在，请重新导入申请表');
+      const draftInput = this.draftFields(value), savedAt = Date.now(), expiresAt = savedAt + 24 * 60 * 60_000;
+      await this.options.draftStore.save(id, { version: 1, matterId: id, preview: { fileName: imported.preview.fileName,
+        data: draftInput.data, issues: validateRentalIntakeData(id,draftInput.data), warnings: imported.preview.warnings }, input: draftInput, savedAt, expiresAt });
+      // Only a native-owned import can refresh the short-lived execution capability.
+      imported.expires = savedAt + 60 * 60_000;
+      return { savedAt, expiresAt };
+    });
+  }
+  async clearDraft(matterInput: unknown): Promise<void> {
+    const id = matter(matterInput); await this.options.authorize(id); await this.options.draftStore?.clear(id);
+  }
   private normalize(value: unknown): RentalIntakeCreate {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('受理任务参数无效');
     const input = value as RentalIntakeCreate;
@@ -102,7 +152,9 @@ export class RentalIntakeService {
       await this.options.database.run(`INSERT INTO rental_intake_jobs(id,matter_id,file_name,input_json,phase,created_at,updated_at,steps_json)
         VALUES(?,?,?,?,'queued',?,?,?)`, [id, input.matterId, imported.preview.fileName, JSON.stringify(input), now, now, JSON.stringify(initialSteps())]);
       this.imports.delete(input.importId);
-      await this.enqueue(id); return dto(await this.raw(id));
+      await this.enqueue(id);
+      await this.options.draftStore?.clear(input.matterId).catch(() => console.warn('本机受理草稿清理未完成'));
+      return dto(await this.raw(id));
     });
   }
   private async raw(id: string): Promise<StoredJob> {
@@ -146,6 +198,12 @@ export class RentalIntakeService {
     } catch { await this.phase(id, 'failed', '任务未能加入队列，请继续处理'); throw new Error('任务未能加入队列'); }
   }
   private async execute(id: string, context: TaskContext): Promise<void> {
+    await this.perform(id, context);
+    context.signal.throwIfAborted();
+    const latest = await this.raw(id);
+    if (latest.phase !== 'accepted') throw new TaskPausedError(latest.error ?? '等待核对原系统后继续处理');
+  }
+  private async perform(id: string, context: TaskContext): Promise<void> {
     const row = await this.raw(id), input = JSON.parse(row.input_json) as RentalIntakeCreate;
     const check = async () => { context.signal.throwIfAborted(); await this.options.authorize(row.matter_id); };
     try {
@@ -216,7 +274,7 @@ export class RentalIntakeService {
     return this.serial(async () => {
       const row = await this.raw(id); await this.options.authorize(row.matter_id);
       if (row.intent_at || ['unknown','accepted'].includes(row.phase)) throw new Error('该任务已有提交记录，请先核对受理结果');
-      if (active.includes(row.phase)) throw new Error('任务正在处理，请勿重复操作');
+      if (['queued','running'].includes(row.phase)) throw new Error('任务正在处理，请勿重复操作');
       if (row.phase === 'cancelled') throw new Error('任务已取消，请重新导入申请表创建任务');
       if ((await this.options.session()).status !== 'authenticated') throw new Error('请先重新登录一窗综合');
       await this.phase(id, 'queued'); await this.enqueue(id); return dto(await this.raw(id));

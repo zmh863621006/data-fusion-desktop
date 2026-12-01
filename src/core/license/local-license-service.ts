@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { verifySignedLicense, type SignedLicenseEnvelope } from './signed-license';
 import type { LicenseGrant, LicenseService, LicenseStatus } from './types';
 import { loadDeviceIdentity, licenseFileDigest } from './device-identity';
+import { safeClientInfo, type ClientInfo } from './client-info';
 
 interface StoredLicense {
   envelope?: SignedLicenseEnvelope;
@@ -20,6 +21,7 @@ export interface LocalLicenseOptions {
   activationEndpoint?: string;
   statusEndpoint?: string;
   allowDevelopmentLicense?: boolean;
+  clientInfo?: () => ClientInfo;
 }
 
 export function createDeviceId(seed = `${hostname()}|${platform()}|${arch()}`): string {
@@ -177,7 +179,7 @@ export class LocalLicenseService implements LicenseService {
     if (current.deviceId !== this.deviceId) throw new Error('该在线授权不属于当前设备');
     const response = await fetch(this.options.statusEndpoint, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ licenseId: current.licenseId, deviceId: this.deviceId, proof: stored.envelope }), signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify({ licenseId: current.licenseId, deviceId: this.deviceId, proof: stored.envelope, ...this.clientInfo() }), signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) {
       if (response.status === 403) {
@@ -197,11 +199,16 @@ export class LocalLicenseService implements LicenseService {
     const response = await fetch(this.options.activationEndpoint!, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ key, deviceId: this.deviceId }),
+      body: JSON.stringify({ key, deviceId: this.deviceId, ...this.clientInfo() }),
       signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) throw new Error(`激活服务返回 ${response.status}`);
     return response.json() as Promise<SignedLicenseEnvelope>;
+  }
+
+  private clientInfo(): { clientInfo?: ClientInfo } {
+    try { return this.options.clientInfo ? { clientInfo: safeClientInfo(this.options.clientInfo()) } : {}; }
+    catch { return {}; } // Operational metadata must never prevent activation or authorization refresh.
   }
 
   /** Development licenses follow built-in modules so an existing local grant survives module additions. */

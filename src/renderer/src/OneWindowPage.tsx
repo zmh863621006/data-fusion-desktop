@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { OneWindowBatch, OneWindowDeliveryMode, OneWindowFilters, OneWindowPlan, OneWindowState } from '../../core/one-window/types';
 import { DEFAULT_ONE_WINDOW_SCHEDULE } from '../../core/one-window/scheduler';
+import { oneWindowDateRangeLabel, resolveOneWindowDateFilters } from '../../core/one-window/date-range';
 import { ONE_WINDOW_STATES } from '../../plugins/shenzhen-one-window/catalog';
 import { AppIcon } from './AppIcon';
 import { Modal } from './Modal';
@@ -8,8 +9,8 @@ import './OneWindowPage.css';
 
 const dateTime = (value: number | null | undefined) => value ? new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) : '—';
 const uploadLabel = (batch: OneWindowBatch, records = false) => (records
-  ? { pending: '等待同步', uploading: '正在同步', uploaded: '已同步至后台', failed: '同步需重试', paused: '同步已暂停' }
-  : { pending: '待推送', uploading: '正在推送', uploaded: '已推送至后台', failed: '推送失败', paused: '推送已暂停' })[batch.uploadStatus];
+  ? { pending: '等待同步', uploading: '正在同步', uploaded: '已同步至后台', failed: '同步需重试', paused: '同步已暂停', 'no-data': '本次无数据' }
+  : { pending: '等待上传', uploading: '正在上传', uploaded: '上传成功', failed: '上传失败', paused: '上传已暂停', 'no-data': '本次无数据' })[batch.uploadStatus];
 const sections: Record<string, string> = {
   identifiers: '关联编号', base: '主体基本信息', item: '事项信息', opinions: '办理意见', form: '电子表单',
   materials: '申请材料', files: '受理文件', licenses: '证照目录', processFiles: '过程文件', printFiles: '打印文件',
@@ -30,7 +31,7 @@ export function OneWindowDeliveryDescription({ deliveryMode, batches = false }: 
   return <p>{deliveryMode === 'records'
     ? batches ? '业务详情直接通过接口同步，后台可查看每个批次的数据。' : '获取办件列表与完整业务详情，直接同步至后台。'
     : deliveryMode === 'workbook'
-      ? batches ? '本批次 Excel 同时保存在应用导出目录。' : '获取办件列表与完整业务详情，生成 Excel 后自动推送至后台。'
+      ? batches ? '本批次 Excel 同时保存在应用导出目录；无数据时不生成或上传文件。' : '获取办件列表与完整业务详情，生成 Excel 后自动上传。'
       : batches ? '正在加载批次同步状态。' : '获取办件列表与完整业务详情。'}</p>;
 }
 
@@ -45,9 +46,9 @@ export function OneWindowBatchActions({ batch, deliveryMode, allowExport, retryi
 }) {
   const records = deliveryMode === 'records';
   return <div className="button-row"><button className="link-button" onClick={() => onView(batch.taskId)}>查看数据</button>
-    {!records && batch.filePath && <button className="link-button" onClick={() => onFolder(batch.taskId)}>打开文件夹</button>}
+    {!records && batch.uploadStatus !== 'no-data' && batch.filePath && <button className="link-button" onClick={() => onFolder(batch.taskId)}>打开文件夹</button>}
     {(records || allowExport) && (['failed', 'paused'].includes(batch.uploadStatus) || records && batch.uploadStatus === 'pending')
-      && <button className="link-button" disabled={Boolean(retrying)} onClick={() => onRetry(batch.taskId)}>{retrying === batch.taskId ? records ? '同步中…' : '重推中…' : records ? '重试同步' : '重新推送'}</button>}
+      && <button className="link-button" disabled={Boolean(retrying)} onClick={() => onRetry(batch.taskId)}>{retrying === batch.taskId ? records ? '同步中…' : '上传中…' : records ? '重试同步' : '重新上传'}</button>}
   </div>;
 }
 
@@ -132,7 +133,14 @@ export function OneWindowPage({ matterId, matterName, section, batchId, onBatchC
   }, [matterId, batchId, page, appliedKeyword, defaultPageSize, revision]);
 
   const setFilters = (patch: Partial<OneWindowFilters>) => { setPlan(value => ({ ...value, filters: { ...value.filters, ...patch } })); setDirty(true); };
-  const setSchedule = (patch: Partial<OneWindowPlan['schedule']>) => { setPlan(value => ({ ...value, schedule: { ...value.schedule, ...patch } })); setDirty(true); };
+  const setSchedule = (patch: Partial<OneWindowPlan['schedule']>) => {
+    setPlan(value => ({ ...value, schedule: { ...value.schedule, ...patch },
+      filters: patch.rangeMode && patch.rangeMode !== 'fixed' && value.filters.dateType === 'all'
+        ? { ...value.filters, dateType: 'received' } : value.filters })); setDirty(true);
+  };
+  let resolvedFilters = plan.filters, dateRangeError = '';
+  try { resolvedFilters = resolveOneWindowDateFilters(plan.filters, plan.schedule, Date.now(), state?.plan.lastSuccessDate ?? plan.lastSuccessDate); }
+  catch (cause) { dateRangeError = cause instanceof Error ? cause.message : '日期范围无效'; }
   const save = async () => {
     setSaving(true); setError(''); setMessage('');
     try {
@@ -145,14 +153,15 @@ export function OneWindowPage({ matterId, matterName, section, batchId, onBatchC
     if (busy || state?.running) return;
     setBusy(true); setError(''); setMessage('正在获取业务列表和详情，处理进度可在回流任务中查看');
     try {
-      const task = await window.desktopApi.oneWindow.run(matterId, plan.filters);
+      const task = await window.desktopApi.oneWindow.run(matterId, resolvedFilters);
       if (!mounted.current) return;
       if (task.status !== 'completed') throw new Error(task.error ?? '本批次回流未完成');
       const result = task.result as { total?: number; uploadStatus?: string; deliveryMode?: string };
       const records = result?.deliveryMode === 'records' || state?.deliveryMode === 'records';
       setMessage(`本批次已保存 ${result?.total ?? 0} 条业务详情，${records
         ? result?.uploadStatus === 'uploaded' ? '数据已同步至后台' : '请查看批次的数据同步状态'
-        : result?.uploadStatus === 'uploaded' ? 'Excel 已推送至后台' : 'Excel 待重新推送，请查看批次推送状态'}`);
+        : result?.uploadStatus === 'no-data' ? '本次无数据，无需上传'
+          : result?.uploadStatus === 'uploaded' ? 'Excel 上传成功' : 'Excel 等待重新上传，请查看批次上传状态'}`);
       setRevision(value => value + 1);
     } catch (error) { if (mounted.current) setError(error instanceof Error ? error.message : '回流失败'); }
     finally { if (mounted.current) setBusy(false); }
@@ -163,9 +172,9 @@ export function OneWindowPage({ matterId, matterName, section, batchId, onBatchC
       const batch = await window.desktopApi.oneWindow.retry(id);
       if (mounted.current) setMessage(state?.deliveryMode === 'records'
         ? batch.uploadStatus === 'uploaded' ? '本批次数据已同步至后台' : '已请求重新同步，请查看批次状态'
-        : '本批次 Excel 已补推至后台');
+        : batch.uploadStatus === 'no-data' ? '本批次无数据，无需上传' : '本批次 Excel 上传成功');
     }
-    catch (error) { if (mounted.current) setError(error instanceof Error ? error.message : '重新推送失败'); }
+    catch (error) { if (mounted.current) setError(error instanceof Error ? error.message : '重新上传失败'); }
     finally { if (mounted.current) { setRetrying(''); setRevision(value => value + 1); } }
   };
   const openFolder = async (id: string) => {
@@ -186,13 +195,17 @@ export function OneWindowPage({ matterId, matterName, section, batchId, onBatchC
         <div className="panel-head"><div><h2>{matterName}</h2><OneWindowDeliveryDescription deliveryMode={state ? state.deliveryMode ?? 'workbook' : undefined} /></div></div>
         <div className="one-window-form">
           <label><span>日期条件</span><select value={plan.filters.dateType} onChange={event => setFilters({ dateType: event.target.value as OneWindowFilters['dateType'] })}><option value="all">全部日期</option><option value="received">接收／受理日期</option><option value="finished">办结日期</option></select></label>
-          {plan.filters.dateType !== 'all' && <><label><span>开始日期</span><input type="date" value={plan.filters.startDate} onChange={event => setFilters({ startDate: event.target.value })} /></label><label><span>结束日期</span><input type="date" value={plan.filters.endDate} onChange={event => setFilters({ endDate: event.target.value })} /></label></>}
+          <label><span>日期范围</span><select value={plan.schedule.rangeMode ?? 'fixed'} onChange={event => setSchedule({ rangeMode: event.target.value as OneWindowPlan['schedule']['rangeMode'] })}><option value="fixed">固定日期</option><option value="today">今天</option><option value="yesterday">昨天</option><option value="recent-days">最近 N 天</option><option value="since-success">自上次成功至今</option></select></label>
+          {plan.filters.dateType !== 'all' && (!plan.schedule.rangeMode || plan.schedule.rangeMode === 'fixed') && <><label><span>开始日期</span><input type="date" value={plan.filters.startDate} onChange={event => setFilters({ startDate: event.target.value })} /></label><label><span>结束日期</span><input type="date" value={plan.filters.endDate} onChange={event => setFilters({ endDate: event.target.value })} /></label></>}
+          {plan.schedule.rangeMode === 'recent-days' && <label><span>最近天数（含今天）</span><input type="number" min={1} max={366} value={plan.schedule.rangeDays ?? 7} onChange={event => setSchedule({ rangeDays: Number(event.target.value) })} /></label>}
+          {plan.schedule.rangeMode === 'since-success' && !state?.plan.lastSuccessDate && <label><span>首次开始日期（可选）</span><input type="date" value={plan.filters.startDate} onChange={event => setFilters({ startDate: event.target.value })} /></label>}
           <label><span>办理状态</span><select value={plan.filters.state} onChange={event => setFilters({ state: event.target.value })}>{ONE_WINDOW_STATES.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
         </div>
-        <div className="one-window-actions"><button className="primary" disabled={!state || running || !authenticated || !canDeliver} onClick={() => void run()}><AppIcon name="refresh" size={17} />{running ? '正在回流…' : recordsDelivery ? '立即回流并同步' : '立即回流并推送'}</button><span className="muted">{authenticated ? '会话已验证' : '请先在原系统标签页完成登录'}</span></div>
+        <p className="one-window-date-range" role="status">{dateRangeError || `本次实际查询：${oneWindowDateRangeLabel(resolvedFilters)}（北京时间）`}{plan.schedule.rangeMode === 'since-success' && !dateRangeError && '；重复包含上次完整采集的最后一天，避免日期边界遗漏。'}</p>
+        <div className="one-window-actions"><button className="primary" disabled={!state || running || !authenticated || !canDeliver || Boolean(dateRangeError)} onClick={() => void run()}><AppIcon name="refresh" size={17} />{running ? '正在回流…' : recordsDelivery ? '立即回流并同步' : '立即回流并上传'}</button><span className="muted">{authenticated ? '会话已验证' : '请先在原系统标签页完成登录'}</span></div>
       </section>
       <section className="panel one-window-controls" aria-label="当前业务定时回流设置">
-        <div className="panel-head"><div><h3>定时回流</h3><p>应用运行期间按北京时间执行，使用本页保存的日期和状态条件。</p></div><button className="secondary" disabled={!dirty || saving || !initialized.current} onClick={() => void save()}>{saving ? '正在保存…' : '保存设置'}</button></div>
+        <div className="panel-head"><div><h3>定时回流</h3><p>应用运行期间按北京时间执行；滚动日期在每次执行时重新计算，使用本页保存的状态条件。</p></div><button className="secondary" disabled={!dirty || saving || !initialized.current || Boolean(dateRangeError)} onClick={() => void save()}>{saving ? '正在保存…' : '保存设置'}</button></div>
         <div className="one-window-toggles"><label><input type="checkbox" checked={plan.schedule.loginAutoRun} disabled={!allowAutoSync || !canDeliver} onChange={event => setSchedule({ loginAutoRun: event.target.checked })} /><span>识别登录后立即回流一次</span></label><label><input type="checkbox" checked={plan.schedule.enabled} disabled={!allowAutoSync || !canDeliver} onChange={event => setSchedule({ enabled: event.target.checked })} /><span>开启定时回流</span></label></div>
         <div className="one-window-form">
           <label><span>执行方式</span><select value={plan.schedule.mode} onChange={event => setSchedule({ mode: event.target.value as OneWindowPlan['schedule']['mode'] })}><option value="interval">按间隔执行</option><option value="daily">每天执行</option><option value="weekly">每周执行</option></select></label>
@@ -205,9 +218,9 @@ export function OneWindowPage({ matterId, matterName, section, batchId, onBatchC
     </>}
 
     <section className="panel one-window-batches">
-      <div className="panel-head"><div><h3>{recordsDelivery ? '回流批次与数据同步' : '回流批次与后台推送'}</h3><OneWindowDeliveryDescription deliveryMode={state ? state.deliveryMode ?? 'workbook' : undefined} batches /></div></div>
-      <div className="table-wrap"><table><thead><tr><th>批次</th><th>回流时间</th><th>办件数</th><th>详情情况</th><th>{recordsDelivery ? '数据同步' : '后台推送'}</th><th>操作</th></tr></thead><tbody>{state?.batches.map(batch => <tr key={batch.taskId}><td>{batch.taskId.slice(0, 8).toUpperCase()}</td><td>{dateTime(batch.createdAt)}</td><td>{batch.total}</td><td>{batch.partialCount ? `${batch.partialCount} 条需补充详情` : '详情已采集'}</td><td><OneWindowUploadStatus batch={batch} deliveryMode={recordsDelivery ? 'records' : 'workbook'} /></td><td><OneWindowBatchActions batch={batch} deliveryMode={recordsDelivery ? 'records' : 'workbook'} allowExport={allowExport} retrying={retrying}
-        onView={id => { onBatchChange(id); setPage(1); }} onFolder={id => void openFolder(id)} onRetry={id => void retry(id)} /></td></tr>)}{!state?.batches.length && <tr><td colSpan={6} className="empty">{state ? recordsDelivery ? '完成回流后，批次和同步结果会显示在这里' : '完成回流后，批次和推送结果会显示在这里' : '正在加载批次…'}</td></tr>}</tbody></table></div>
+      <div className="panel-head"><div><h3>{recordsDelivery ? '回流批次与数据同步' : '回流批次与文件上传'}</h3><OneWindowDeliveryDescription deliveryMode={state ? state.deliveryMode ?? 'workbook' : undefined} batches /></div></div>
+      <div className="table-wrap"><table><thead><tr><th>批次</th><th>回流时间</th><th>查询范围</th><th>办件数</th><th>详情情况</th><th>{recordsDelivery ? '数据同步' : '文件上传'}</th><th>操作</th></tr></thead><tbody>{state?.batches.map(batch => <tr key={batch.taskId}><td>{batch.taskId.slice(0, 8).toUpperCase()}</td><td>{dateTime(batch.createdAt)}</td><td>{batch.queryFilters ? oneWindowDateRangeLabel(batch.queryFilters) : '历史批次未记录'}</td><td>{batch.total}</td><td>{!batch.total ? '本次无数据' : batch.partialCount ? `${batch.partialCount} 条需补充详情` : '详情已采集'}</td><td><OneWindowUploadStatus batch={batch} deliveryMode={recordsDelivery ? 'records' : 'workbook'} /></td><td><OneWindowBatchActions batch={batch} deliveryMode={recordsDelivery ? 'records' : 'workbook'} allowExport={allowExport} retrying={retrying}
+        onView={id => { onBatchChange(id); setPage(1); }} onFolder={id => void openFolder(id)} onRetry={id => void retry(id)} /></td></tr>)}{!state?.batches.length && <tr><td colSpan={7} className="empty">{state ? recordsDelivery ? '完成回流后，批次和同步结果会显示在这里' : '完成回流后，批次和上传结果会显示在这里' : '正在加载批次…'}</td></tr>}</tbody></table></div>
       {Boolean(state && state.batchTotal > 20) && <div className="one-window-pagination"><span>共 {state?.batchTotal} 个批次</span><button className="secondary" disabled={batchPage <= 1} onClick={() => setBatchPage(value => value - 1)}>上一页</button><button className="secondary" disabled={batchPage * 20 >= (state?.batchTotal ?? 0)} onClick={() => setBatchPage(value => value + 1)}>下一页</button></div>}
     </section>
 

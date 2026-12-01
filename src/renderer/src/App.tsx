@@ -37,6 +37,8 @@ import { TaskCenterPage } from './TaskCenterPage';
 import { ReturnUploadStatus } from './ReturnUploadStatus';
 import { HousingBindingPage } from './HousingBindingPage';
 import { RentalIntakePage } from './RentalIntakePage';
+import { LocalMaintenancePage } from './LocalMaintenancePage';
+import { SupportPage } from './SupportPage';
 import { isRentalIntakeMatter, RENTAL_INTAKE_MATTERS, RENTAL_INTAKE_SYSTEM_ID } from '../../core/rental-intake/schema';
 import { HOUSING_MATTER_ID, HOUSING_SYSTEM_ID } from '../../core/housing-binding/types';
 
@@ -880,10 +882,19 @@ function HomePage({ systems, license, loading, onSelect, onLogin, onTool, onTask
   const systemIds = systems.map(system => system.id).join('|');
   useEffect(() => {
     let disposed = false;
-    void window.desktopApi.tasks.list().then(value => {
-      if (!disposed) setTasks((value as RuntimeTask[]).filter(task => task.systemId && (task.matterId ? access.canOpenMatter(task.systemId, task.matterId) : access.canOpenSystem(task.systemId))).sort((a, b) => b.createdAt - a.createdAt).slice(0, 5));
-    }).catch(() => { if (!disposed) setMessage('近期任务暂时无法加载，可在各事项内查看。'); });
-    return () => { disposed = true; };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = async () => {
+      try {
+        const value = await window.desktopApi.tasks.list();
+        if (!disposed) {
+          setTasks((value as RuntimeTask[]).filter(task => task.systemId && (task.matterId ? access.canOpenMatter(task.systemId, task.matterId) : access.canOpenSystem(task.systemId))).sort((a, b) => b.createdAt - a.createdAt).slice(0, 5));
+          setMessage('');
+        }
+      } catch { if (!disposed) setMessage('近期任务暂时无法加载，可在各事项内查看。'); }
+      finally { if (!disposed) timer = setTimeout(() => { void refresh(); }, 3_000); }
+    };
+    void refresh();
+    return () => { disposed = true; clearTimeout(timer); };
   }, [systemIds, access.permissionKey]);
   const visibleTasks = tasks.filter(task => task.systemId && (task.matterId ? access.canOpenMatter(task.systemId, task.matterId) : access.canOpenSystem(task.systemId)));
   return <div className="home-page">
@@ -1192,6 +1203,8 @@ function SettingsPage({ license, onOpenDiagnostics, onPageSizeSaved, onLicenseCh
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   useEffect(() => { setUpdateMessage(''); }, [updateState?.status, updateState?.version, updateState?.checkedAt]);
   const [diagnosticClicks, setDiagnosticClicks] = useState(0);
+  const [supportOpen, setSupportOpen] = useState(false);
+  const [maintenanceOpen, setMaintenanceOpen] = useState(false);
   useEffect(() => { void Promise.all([window.desktopApi.settings.get(), window.desktopApi.audit.list()]).then(([s, a]) => { setSettings(s); setAudit(a as typeof audit); }).catch(() => setMessage('读取设置失败，请重新打开设置页面')); }, []);
   const save = async () => {
     if (!settings) return;
@@ -1230,6 +1243,8 @@ function SettingsPage({ license, onOpenDiagnostics, onPageSizeSaved, onLicenseCh
       setUpdateMessage(systemInstaller ? '请在系统安装器中确认安装，完成后重新打开应用' : '应用退出后自动安装，完成后重新打开');
     } catch (error) { setUpdateMessage(error instanceof Error ? error.message : '更新安装失败'); }
   };
+  if (supportOpen) return <><SupportPage api={window.desktopApi.support} onClose={() => setSupportOpen(false)} /><button className="secondary" onClick={onOpenDiagnostics}>查看详细运行日志</button></>;
+  if (maintenanceOpen) return <LocalMaintenancePage api={window.desktopApi.maintenance} onClose={() => setMaintenanceOpen(false)} />;
   return <>
     <PageHeader eyebrow="" title="设置" description="调整使用偏好，检查应用更新。" />
     {message && <div className="message page-message" role="status">{message}</div>}
@@ -1239,6 +1254,7 @@ function SettingsPage({ license, onOpenDiagnostics, onPageSizeSaved, onLicenseCh
     </div>
     <section className="panel audit-card"><div className="panel-head"><h3>最近操作记录</h3><span className="muted">仅保存在本机</span></div><div className="audit-list">{audit.filter(event => !event.systemId || access.canOpenSystem(event.systemId)).slice(0, 20).map((event) => <div key={event.id}><span>{event.type}</span><strong>{event.systemId ? shortSystemName(event.systemId) : '平台'}</strong><time>{new Date(event.createdAt).toLocaleString()}</time></div>)}{!audit.some(event => !event.systemId || access.canOpenSystem(event.systemId)) && <div className="empty">暂无操作记录</div>}</div></section>
     <AuthorizationInfo status={license} onChanged={onLicenseChanged} />
+    <section className="panel settings-card"><h3>帮助与资料保护</h3><p className="muted">查看运行环境、导出诊断包，或备份和恢复本机业务资料。</p><div className="button-row"><button className="secondary" onClick={() => setSupportOpen(true)}>帮助与故障反馈</button><button className="secondary" onClick={() => setMaintenanceOpen(true)}>资料备份与空间</button></div></section>
     <button className="diagnostics-trigger" title="本地运行环境" onClick={() => { const next = diagnosticClicks + 1; if (next >= 5) { setDiagnosticClicks(0); onOpenDiagnostics(); } else setDiagnosticClicks(next); }}>本地运行环境</button>
   </>;
 }

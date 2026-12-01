@@ -115,6 +115,8 @@ export const adminApi = {
   createLicense: (body: Record<string, unknown>) => request<{ id: string; activationCode?: string; offlineKey?: string }>('/api/admin/licenses', { method: 'POST', body: JSON.stringify(body) }),
   revokeLicense: (id: string) => request<{ ok: boolean }>(`/api/admin/licenses/${encodeURIComponent(id)}/revoke`, { method: 'POST' }),
   revokeDevice: (id: string) => request<{ ok: boolean }>(`/api/admin/devices/${encodeURIComponent(id)}/revoke`, { method: 'POST' }),
+  updateDeviceNote: (id: string, note: string) => request<{ok:boolean}>(`/api/admin/devices/${encodeURIComponent(id)}`, {method:'PATCH',body:JSON.stringify({note})}),
+  operations: (signal?: AbortSignal) => request<import('./types').OperationsSnapshot>('/api/admin/operations', {signal}),
   createUpdate: (body: Record<string, unknown>) => request<{ ok: boolean }>('/api/admin/updates', { method: 'POST', body: JSON.stringify(body) }),
   updateRelease: (id: string, body: Record<string, unknown>) => request<{ ok: boolean }>(`/api/admin/updates/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   uploadRelease,

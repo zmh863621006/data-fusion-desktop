@@ -21,6 +21,9 @@ export interface OneWindowPlan {
   filters: OneWindowFilters;
   nextRunAt: number | null;
   lastRunAt: number | null;
+  lastSuccessAt?: number | null;
+  lastSuccessDate?: string | null;
+  effectiveFilters?: OneWindowFilters;
 }
 
 export interface OneWindowBatch {
@@ -31,10 +34,11 @@ export interface OneWindowBatch {
   partialCount: number;
   fileName: string;
   filePath: string;
-  uploadStatus: 'pending' | 'uploading' | 'uploaded' | 'failed' | 'paused';
+  uploadStatus: 'pending' | 'uploading' | 'uploaded' | 'failed' | 'paused' | 'no-data';
   uploadError: string | null;
   uploadedAt: number | null;
   objectKey: string | null;
+  queryFilters?: OneWindowFilters;
 }
 
 export interface OneWindowState {

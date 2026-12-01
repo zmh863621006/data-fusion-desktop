@@ -41,17 +41,20 @@ describe('business updates during an already running application', () => {
   });
 });
 
-describe('one automatic follow-up after an offline startup', () => {
+describe('startup follow-up and low-frequency running checks', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it('does not check until started, and does not schedule a follow-up after an online startup', async () => {
+  it('does not check until started, and leaves an online startup quiet until the four-hour check', async () => {
     const offline = fixture(true), online = fixture();
     offline.controller.requestCheckSoon(); online.controller.start();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(offline.context.check).not.toHaveBeenCalled();
     expect(online.context.check).not.toHaveBeenCalled();
-    expect(vi.getTimerCount()).toBe(0);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(4 * 60 * 60_000 - 60_000);
+    expect(online.context.check).toHaveBeenCalledTimes(1);
+    expect(online.restart).not.toHaveBeenCalled();
   });
 
   it('runs exactly once after ten seconds even when start is called repeatedly', async () => {
@@ -68,7 +71,7 @@ describe('one automatic follow-up after an offline startup', () => {
   it('cancels the pending follow-up after a successful manual online check', async () => {
     const f = fixture(true); f.controller.start();
     await vi.advanceTimersByTimeAsync(2_000); await f.controller.check();
-    expect(vi.getTimerCount()).toBe(0);
+    expect(vi.getTimerCount()).toBe(1);
     await vi.advanceTimersByTimeAsync(60_000); expect(f.context.check).toHaveBeenCalledTimes(1);
   });
 
@@ -130,11 +133,11 @@ describe('one automatic follow-up after an offline startup', () => {
     await expect(f.controller.install()).rejects.toThrow('回流');
   });
 
-  it('handles an automatic failure without an unhandled rejection or recurring retries', async () => {
+  it('handles an automatic failure and retries at a low frequency without interrupting work', async () => {
     const f = fixture(true); vi.mocked(f.context.check).mockRejectedValue(new Error('NETWORK_UNAVAILABLE'));
     f.controller.start(); await vi.advanceTimersByTimeAsync(10_000);
     expect(f.controller.snapshot()).toMatchObject({ status: 'error', offline: true });
-    await vi.advanceTimersByTimeAsync(60_000); expect(f.context.check).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000); expect(f.context.check).toHaveBeenCalledTimes(2);
     expect(f.restart).not.toHaveBeenCalled();
   });
 
@@ -166,5 +169,15 @@ describe('one automatic follow-up after an offline startup', () => {
     const stopped = f.controller.stop(); fail(new Error('CANCELLED'));
     await Promise.all([manual, stopped]);
     expect(f.context.check).toHaveBeenCalledTimes(1); expect(f.context.cancelCheck).toHaveBeenCalledTimes(1);
+  });
+  it('coalesces network recovery notifications and defers traffic while the OS is offline', async () => {
+    const f = fixture(), networkOnline = vi.fn(() => false);
+    const controller = new StartupBusinessUpdates({ ...f, networkOnline }); controller.start();
+    controller.requestCheckSoon(); controller.requestCheckSoon();
+    await vi.advanceTimersByTimeAsync(1_000); expect(f.context.check).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000); expect(f.context.check).not.toHaveBeenCalled();
+    networkOnline.mockReturnValue(true); controller.requestCheckSoon();
+    await vi.advanceTimersByTimeAsync(1_000); expect(f.context.check).toHaveBeenCalledTimes(1);
+    expect(f.restart).not.toHaveBeenCalled(); await controller.stop();
   });
 });

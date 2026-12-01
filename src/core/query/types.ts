@@ -40,6 +40,13 @@ export interface QueryContext {
   signal?: AbortSignal;
   /** Main-process progress hook, excluded from renderer input. */
   onProgress?(progress: { current: number; total?: number; message?: string }): void;
+  /** Trusted main-process read-only day journal, never accepted from renderer input. */
+  checkpoint?: QueryCheckpoint;
+  resumeFromTaskId?: string;
+}
+export interface QueryCheckpoint {
+  load(day: string): Promise<Record<string, unknown>[] | null>;
+  save(day: string, rows: readonly Record<string, unknown>[]): Promise<void>;
 }
 
 export interface BusinessMatter<T = Record<string, unknown>> {

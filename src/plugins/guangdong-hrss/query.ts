@@ -178,8 +178,22 @@ export async function queryHrssLedger(client:HrssQueryClient,definition:HrssMatt
     const from=Date.parse(`${start}T00:00:00Z`),to=Date.parse(`${end}T00:00:00Z`);
     if((to-from)/86_400_000>3_660) throw invalid('查询日期范围超过十年，请缩小范围');
     for(let day=from;day<=to;day+=86_400_000) {
+      checkCancelled(context.signal);
       const date=new Date(day).toISOString().slice(0,10);
       const source=definition.sources[0],label=`${definition.name}（${date}）`;
+      const cached=await context.checkpoint?.load(date);
+      checkCancelled(context.signal);
+      if(cached!==null&&cached!==undefined) {
+        if(fetched+cached.length>MAX_ROWS) throw completeness('回流超过最大记录保护限制');
+        for(const row of cached) {
+          checkCancelled(context.signal);
+          if(typeof row.recordKey!=='string'||!/^[a-f0-9]{64}$/.test(row.recordKey)) throw completeness('已保存的单日采集记录缺少稳定业务编号');
+          if(result.has(row.recordKey)) duplicates++;
+          result.set(row.recordKey,row);
+        }
+        fetched+=cached.length;notify(`${label}：已恢复完整采集结果，累计 ${result.size} 条`);continue;
+      }
+      const dayTimeouts=timeoutSkipped,dailyRows=new Map<string,Record<string,unknown>>();
       const params={bce089Start:date,bce089End:date,aac004:'',bae085:'01',bae001:'163374',bbd068:'01'};
       let referenceTotal:number;
       try {referenceTotal=await countSource(source,params,label);}
@@ -204,9 +218,13 @@ export async function queryHrssLedger(client:HrssQueryClient,definition:HrssMatt
           const row=projectHrssListRecord(definition,source,raw),key=String(row.recordKey);
           if(result.has(key)) duplicates++;
           result.set(key,row);
+          dailyRows.set(key,row);
         }
         notify(`${label}：已获取 ${fetched} 条，按受理编号合并后 ${result.size} 条`);
       }
+      checkCancelled(context.signal);
+      if(timeoutSkipped===dayTimeouts) await context.checkpoint?.save(date,[...dailyRows.values()]);
+      checkCancelled(context.signal);
     }
   } else for(const source of definition.sources) await processSource(source,hrssListDateParameters(definition.id,source.id,String(dates.startDate),String(dates.endDate)));
   return finish();

@@ -1,11 +1,24 @@
 import { describe, expect, it, vi } from 'vitest';
-import { TaskEngine, type RuntimeTask, type TaskDefinition, type TaskStore } from './engine';
+import { TaskEngine, TaskPausedError, type RuntimeTask, type TaskDefinition, type TaskStore } from './engine';
 
 function gate() {
   let release!: () => void;
   const wait = new Promise<void>(resolve => { release = resolve; });
   return { wait, release };
 }
+
+it('persists a human prerequisite as paused, keeps real progress and releases the serial queue', async () => {
+  const saved: RuntimeTask[] = [];
+  const tasks = new TaskEngine({ save: async task => { saved.push(structuredClone(task)); }, listTasks: async () => saved }, 1);
+  const first = tasks.run('等待材料', async context => {
+    context.report({ current: 2, total: 5, message: '正在核对' }); throw new TaskPausedError('请补充材料后继续');
+  }, { type: 'rental-intake', systemId: 'shenzhen-one-window' });
+  const next = tasks.run('其他草稿', async () => 'accepted', { type: 'rental-intake', systemId: 'shenzhen-one-window' });
+  expect(await first).toMatchObject({ status: 'paused', progress: { current: 2, total: 5, message: '请补充材料后继续' } });
+  expect(await next).toMatchObject({ status: 'completed', result: 'accepted' });
+  expect([...saved].reverse().find(task => task.name === '等待材料')).toMatchObject({ status: 'paused', finishedAt: expect.any(Number) });
+  await tasks.stop();
+});
 
 describe('task scheduling', () => {
   it('stops admission and waits for running work, queued registration and final writes', async () => {

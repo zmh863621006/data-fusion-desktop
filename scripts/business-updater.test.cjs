@@ -37,6 +37,50 @@ function envelope(manifest, key = keys.privateKey) {
 function fakeResponse(status, bytes, headers = {}) {
   return { status, headers: { get: key => headers[key] ?? null }, body: (async function* () { if (bytes !== undefined) yield Buffer.from(bytes); })() };
 }
+test('internal manifests and metadata cannot cross into a stable client even with a valid product signature', async t => {
+  const f = await fixture(t), bytes = makeAsar('1.1.1', { channel: 'internal' });
+  const manifest = descriptor(bytes, '1.1.1', { channel: 'internal', url: feedBase + 'channels/internal/1.1.1/business.asar' });
+  assert.throws(() => updater.validateManifest(envelope(manifest), f.options), /RELEASE_CHANNEL_MISMATCH/);
+  const options = { ...f.options, channel: 'internal', feedBase: feedBase + 'channels/internal/' };
+  assert.equal(updater.validateManifest(envelope(manifest), options).channel, 'internal');
+  assert.throws(() => updater.validateManifest(f.signed, options), /RELEASE_CHANNEL_MISMATCH/);
+  const archive = path.join(f.directory, 'internal.asar'); await fsp.writeFile(archive, bytes);
+  const result = await updater.ensureBuiltinPayload({ ...options, asarFile: archive, manifest });
+  assert.equal(result.manifest.channel, 'internal');
+});
+test('base recovery authenticates the pending floor, device proof and managed target before a verified download', async t => {
+  const f = await fixture(t), profilePath = path.join(f.directory, 'profile'); await fsp.mkdir(profilePath);
+  const required = descriptor(f.bytes, '1.1.1', { minShellVersion: '2.0.0' });
+  await fsp.writeFile(path.join(f.directory, 'pending.json'), JSON.stringify(envelope(required)));
+  const deviceId = 'a'.repeat(64), proof = envelope({ licenseId: 'fixture-license', deviceId, expiresAt: Date.now()+86400000, allowAutoUpdate: true });
+  await fsp.writeFile(path.join(profilePath, 'license.json'), JSON.stringify({ envelope: proof }));
+  await fsp.writeFile(path.join(profilePath, 'device-identity.json'), JSON.stringify({ deviceId }));
+  const installer = Buffer.from('MZ-synthetic-managed-installer-only'), url = 'https://backend.example.test/api/releases/fixture/base.exe';
+  const artifact = { version: '2.0.0', url, sha256: sha(installer), bytes: installer.length, installer: 'nsis', platform:'win32',arch:'x64',variant:'standard' };
+  let downloads = 0;
+  const options = { ...f.options, profilePath, fetcher: async (value, request) => {
+    if(value.endsWith('/api/updates/manifest')) { const body = JSON.parse(request.body); assert.equal(request.method,'POST');assert.equal(body.deviceId,deviceId);assert.deepEqual(body.proof,proof);return fakeResponse(200,JSON.stringify(envelope({app:artifact}))); }
+    assert.equal(value,url);downloads++;return fakeResponse(200,installer);
+  } };
+  const plan = await updater.resolveBaseRecovery(options); assert.equal(plan.artifact.version,'2.0.0');assert.equal(downloads,0);
+  const result = await updater.downloadBaseRecovery(options);assert.equal(sha(await fsp.readFile(result.path)),artifact.sha256);assert.equal(downloads,1);
+  assert.equal((JSON.parse(await fsp.readFile(path.join(f.directory,'pending.json')))).payload,envelope(required).payload);
+  await assert.rejects(updater.resolveBaseRecovery({...options,channel:'internal'}),/INTERNAL_BASE_UNAVAILABLE/);
+  artifact.arch='arm64';await assert.rejects(updater.resolveBaseRecovery(options),/BASE_INSTALLER_MISMATCH/);
+});
+test('a bad base installer never becomes executable recovery output and never lowers the mandatory floor', async t => {
+  const f = await fixture(t), profilePath=path.join(f.directory,'profile');await fsp.mkdir(profilePath);
+  const required=descriptor(f.bytes,'1.1.1',{minShellVersion:'2.0.0'}),signed=envelope(required),deviceId='b'.repeat(64);
+  await fsp.writeFile(path.join(f.directory,'pending.json'),JSON.stringify(signed));
+  await fsp.writeFile(path.join(profilePath,'device-identity.json'),JSON.stringify({deviceId}));
+  await fsp.writeFile(path.join(profilePath,'license.json'),JSON.stringify({envelope:envelope({licenseId:'fixture',deviceId,expiresAt:Date.now()+86400000,allowAutoUpdate:true})}));
+  const good=Buffer.from('MZ-only-a-synthetic-approved-file'),bad=Buffer.alloc(good.length,1);
+  const artifact={version:'2.0.0',url:'https://backend.example.test/api/releases/fixture/base.exe',sha256:sha(good),bytes:good.length,installer:'nsis',platform:'win32',arch:'x64'};
+  const options={...f.options,profilePath,fetcher:async url=>url.endsWith('/manifest')?fakeResponse(200,JSON.stringify(envelope({app:artifact}))):fakeResponse(200,bad)};
+  await assert.rejects(updater.downloadBaseRecovery(options),/BASE_INSTALLER_CHECKSUM/);
+  assert.deepEqual(await fsp.readdir(path.join(profilePath,'updates/base-recovery')),[]);
+  assert.deepEqual(JSON.parse(await fsp.readFile(path.join(f.directory,'pending.json'))),signed);
+});
 async function fixture(t, version = '1.1.0') {
   const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'fusion-business-updater-'));
   t.after(async () => { assert.equal(path.dirname(directory), os.tmpdir()); assert(path.basename(directory).startsWith('fusion-business-updater-')); await fsp.rm(directory, { recursive: true, force: true }); });

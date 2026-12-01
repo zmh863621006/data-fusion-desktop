@@ -113,6 +113,7 @@ function selectBackend(values, options = {}) {
 }
 function notAborted(options) { if (options.signal?.aborted) throw fail('UPDATE_CANCELLED'); }
 function payloadIdentity(value, options) {
+  if (!['stable', 'internal'].includes(options.channel ?? 'stable') || (value.channel ?? 'stable') !== (options.channel ?? 'stable')) throw fail('RELEASE_CHANNEL_MISMATCH');
   if (value.schema !== 1 || value.product !== PRODUCT || !Number.isSafeInteger(value.bytes) || value.bytes < 16 || value.bytes > MAX_ASAR_BYTES
     || typeof value.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.sha256)) throw fail('INVALID_PAYLOAD');
   validVersion(value.version); validVersion(value.minShellVersion); validateTarget(value.target); validateBackend(value.backend, options);
@@ -129,7 +130,7 @@ function validateManifest(envelope, options = {}) {
   let key; try { key = crypto.createPublicKey(options.publicKey); } catch { throw fail('INVALID_TRUST_KEY'); }
   if (key.asymmetricKeyType !== 'rsa' || !crypto.verify('RSA-SHA256', bytes, key, signature)) throw fail('INVALID_SIGNATURE');
   const value = strictJson(bytes);
-  if (!exact(value, ['schema', 'product', 'version', 'minShellVersion', 'target', 'url', 'bytes', 'sha256', 'backend'])) throw fail('INVALID_MANIFEST');
+  if (!exact(value, ['schema', 'product', 'version', 'minShellVersion', 'target', 'url', 'bytes', 'sha256', 'backend', ...(value.channel === 'internal' ? ['channel'] : [])])) throw fail('INVALID_MANIFEST');
   payloadIdentity(value, options); allowedPayloadUrl(value.url, options); return value;
 }
 function normalize(options) {
@@ -212,7 +213,8 @@ async function inspectAsar(file, options = {}) {
   } finally { await handle.close(); }
 }
 function validateBusinessMetadata(metadata, manifest, options) {
-  if (!exact(metadata, ['schema', 'product', 'version', 'minShellVersion', 'target', 'backend', 'entry']) || metadata.entry !== ENTRY
+  if (!exact(metadata, ['schema', 'product', 'version', 'minShellVersion', 'target', 'backend', 'entry', ...(metadata.channel === 'internal' ? ['channel'] : [])]) || metadata.entry !== ENTRY
+    || (metadata.channel ?? 'stable') !== (options.channel ?? 'stable') || (manifest.channel ?? 'stable') !== (options.channel ?? 'stable')
     || metadata.schema !== 1 || metadata.product !== PRODUCT || metadata.version !== manifest.version || metadata.minShellVersion !== manifest.minShellVersion
     || !sameTarget(validateTarget(metadata.target), manifest.target) || !exact(metadata.backend, ['origin', 'revision'])
     || metadata.backend.origin !== manifest.backend.origin || metadata.backend.revision !== manifest.backend.revision) throw fail('BUSINESS_METADATA_MISMATCH');
@@ -365,7 +367,8 @@ async function requestBytes(urlValue, options, maximum, consume) {
       Promise.resolve(work).then(resolve, reject).finally(() => controller.signal.removeEventListener('abort', cancelled));
     });
     try {
-      const response = await wait(options.fetcher(url.href, { redirect: 'error', signal: controller.signal, headers: { 'accept-encoding': 'identity' } }));
+      const response = await wait(options.fetcher(url.href, { redirect: 'error', signal: controller.signal, method: options.method ?? 'GET',
+        headers: { 'accept-encoding': 'identity', ...(options.body ? { 'content-type': 'application/json' } : {}) }, ...(options.body ? { body: options.body } : {}) }));
       if (!response || response.status !== 200) throw responseFailure(response?.status || 0);
       const header = key => response.headers?.get ? response.headers.get(key) : response.headers?.[key];
       const encoding = header('content-encoding'); if (encoding && encoding !== 'identity') throw fail('ENCODING_REJECTED');
@@ -383,7 +386,8 @@ async function requestBytes(urlValue, options, maximum, consume) {
     let received = 0, settled = false, timer;
     const abort = () => { done(fail('UPDATE_CANCELLED')); request.destroy(); };
     const done = (error, value) => { if (settled) return; settled = true; clearTimeout(timer); options.signal?.removeEventListener('abort', abort); error ? reject(error) : resolve(value); };
-    const request = (url.protocol === 'https:' ? https : http).get(url, { headers: { accept: 'application/octet-stream', 'accept-encoding': 'identity' } }, response => {
+    const request = (url.protocol === 'https:' ? https : http).request(url, { method: options.method ?? 'GET', headers: { accept: 'application/octet-stream', 'accept-encoding': 'identity',
+      ...(options.body ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(options.body) } : {}) } }, response => {
       if (response.statusCode !== 200) { response.destroy(); done(responseFailure(response.statusCode)); return; }
       const length = response.headers['content-length'], encoding = response.headers['content-encoding'];
       if (encoding && encoding !== 'identity') { response.destroy(); done(fail('ENCODING_REJECTED')); return; }
@@ -395,7 +399,70 @@ async function requestBytes(urlValue, options, maximum, consume) {
     request.on('error', () => done(fail('NETWORK_ERROR')));
     options.signal?.addEventListener('abort', abort, { once: true }); if (options.signal?.aborted) abort();
     timer = setTimeout(() => { done(fail('NETWORK_TIMEOUT')); request.destroy(); }, timeout);
+    request.end(options.body);
   });
+}
+function verifyEnvelope(envelope, options) {
+  if (!exact(envelope, ['algorithm', 'payload', 'signature']) || envelope.algorithm !== 'RSA-SHA256'
+    || typeof envelope.payload !== 'string' || !/^[A-Za-z0-9_-]+$/.test(envelope.payload) || envelope.payload.length > 90000
+    || typeof envelope.signature !== 'string' || !/^[A-Za-z0-9_-]+$/.test(envelope.signature) || envelope.signature.length > 4096) throw fail('INVALID_SIGNATURE');
+  const bytes = Buffer.from(envelope.payload, 'base64url'), signature = Buffer.from(envelope.signature, 'base64url');
+  if (bytes.toString('base64url') !== envelope.payload || signature.toString('base64url') !== envelope.signature
+    || !crypto.verify('RSA-SHA256', bytes, crypto.createPublicKey(options.publicKey), signature)) throw fail('INVALID_SIGNATURE');
+  return strictJson(bytes);
+}
+/** Only a signed pending minimum can activate this path. Never accepts a URL from the startup UI. */
+async function resolveBaseRecovery(input) {
+  const options = normalize(input);
+  if ((options.channel ?? 'stable') !== 'stable') throw fail('INTERNAL_BASE_UNAVAILABLE');
+  const pending = await readJson(path.join(options.directory, 'pending.json'));
+  if (!pending) throw fail('BASE_RECOVERY_NOT_REQUIRED');
+  const required = validateManifest(pending, options);
+  if (compareVersions(required.minShellVersion, options.shellVersion) <= 0) throw fail('BASE_RECOVERY_NOT_REQUIRED');
+  const backend = selectBackend([options.baseBackend, required.backend], options);
+  if (!input.profilePath || !path.isAbsolute(input.profilePath)) throw fail('INVALID_PROFILE_PATH');
+  const license = await readJson(path.join(input.profilePath, 'license.json'));
+  const identity = await readJson(path.join(input.profilePath, 'device-identity.json'));
+  const grant = verifyEnvelope(license?.envelope, options);
+  if (!/^[a-f0-9]{64}$/.test(identity?.deviceId || '') || grant.deviceId !== identity.deviceId || typeof grant.licenseId !== 'string'
+    || !Number.isSafeInteger(grant.expiresAt) || grant.expiresAt <= Date.now() || grant.notBefore > Date.now()
+    || grant.allowAutoUpdate !== true) throw fail('BASE_RECOVERY_AUTH_REQUIRED');
+  const request = JSON.stringify({ licenseId: grant.licenseId, deviceId: identity.deviceId, proof: license.envelope,
+    platform: options.target.platform, arch: options.target.arch, variant: options.target.variant, currentVersion: options.shellVersion });
+  const chunks = [];
+  await requestBytes(backend.origin + '/api/updates/manifest', { ...options, method: 'POST', body: request, timeoutMs: 15000 }, MAX_MANIFEST_BYTES, chunk => chunks.push(chunk));
+  const value = verifyEnvelope(strictJson(Buffer.concat(chunks)), options), artifact = value.app;
+  if (!exact(value, ['app']) || !artifact || !SEMVER.test(artifact.version) || compareVersions(artifact.version, required.minShellVersion) < 0
+    || compareVersions(artifact.version, options.shellVersion) <= 0 || artifact.platform !== options.target.platform || artifact.arch !== options.target.arch
+    || (artifact.variant ?? 'standard') !== options.target.variant || !/^[a-f0-9]{64}$/.test(artifact.sha256 || '')
+    || !Number.isSafeInteger(artifact.bytes) || artifact.bytes < 16 || artifact.bytes > 500 * 1024 * 1024
+    || artifact.installer !== (options.target.platform === 'win32' ? 'nsis' : 'deb')) throw fail('BASE_INSTALLER_MISMATCH');
+  const url = checkedUrl(artifact.url, options), trustedFeed = feedBase(options);
+  if (![new URL(backend.origin).origin, trustedFeed.origin].includes(url.origin)
+    || !url.pathname.endsWith(options.target.platform === 'win32' ? '.exe' : '.deb')) throw fail('BASE_INSTALLER_ORIGIN_MISMATCH');
+  return { artifact, minimumVersion: required.minShellVersion };
+}
+/** Re-resolve, download and verify the entire managed installer; it is never executed here. */
+async function downloadBaseRecovery(input) {
+  const options = normalize(input), plan = await resolveBaseRecovery(input), artifact = plan.artifact;
+  await safeDirectory(input.profilePath); await safeDirectory(path.join(input.profilePath, 'updates'));
+  const root = path.join(input.profilePath, 'updates', 'base-recovery'); await safeDirectory(root);
+  const suffix = options.target.platform === 'win32' ? '.exe' : '.deb';
+  const final = path.join(root, '数据融合助手-基础环境安装包-' + artifact.version + '-' + artifact.sha256.slice(0, 16) + suffix);
+  try { const info = await regular(final, 500 * 1024 * 1024); if (info.size === artifact.bytes && await hashFile(final, options) === artifact.sha256) return { path: final, version: artifact.version }; }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const temporary = path.join(root, '.download-' + crypto.randomBytes(12).toString('hex') + suffix); let handle;
+  try {
+    handle = await fsp.open(temporary, 'wx', 0o600); let offset = 0;
+    await requestBytes(artifact.url, { ...options, timeoutMs: 600000 }, artifact.bytes, (chunk, received) => {
+      let done = 0; while (done < chunk.length) { const size = fs.writeSync(handle.fd, chunk, done, chunk.length - done, offset); if (!size) throw fail('PAYLOAD_WRITE_FAILED'); done += size; offset += size; }
+      progress(options, 'BASE_DOWNLOADING', { received, total: artifact.bytes, version: artifact.version });
+    });
+    await handle.sync(); await handle.close(); handle = null;
+    const info = await regular(temporary, 500 * 1024 * 1024);
+    if (info.size !== artifact.bytes || await hashFile(temporary, options) !== artifact.sha256) throw fail('BASE_INSTALLER_CHECKSUM');
+    await fsp.rename(temporary, final); return { path: final, version: artifact.version };
+  } finally { if (handle) await handle.close(); await fsp.unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
 }
 async function fetchManifest(options) {
   const chunks = [];
@@ -560,4 +627,4 @@ async function pruneStartupCache(input) {
   } finally { await unlock(); }
 }
 module.exports = { DEFAULT_FEED_BASE, MAX_ASAR_BYTES, MAX_MANIFEST_BYTES, PRODUCT, ENTRY, compareVersions, validateTarget, validateManifest,
-  validateBusinessMetadata, manifestUrl, inspectAsar, extractVerifiedPayload, ensureBuiltinPayload, inspectInstalled, runStartupUpdate, pruneStartupCache, strictJson, selectBackend };
+  validateBusinessMetadata, manifestUrl, inspectAsar, extractVerifiedPayload, ensureBuiltinPayload, inspectInstalled, runStartupUpdate, pruneStartupCache, strictJson, selectBackend, resolveBaseRecovery, downloadBaseRecovery };

@@ -14,6 +14,7 @@ interface Dependencies {
   requireLicense(systemId: string, matterId?: string): Promise<LicenseGrant>;
   tasks(): TaskEngine;
   storedTasks(systemId: string, batchId: string): Promise<RuntimeTask[]>;
+  storedTask?(id:string):Promise<RuntimeTask|undefined>;
   execute(systemId: string, matterId: string, context: TaskContext, query: QueryContext): Promise<unknown>;
   audit?(type: 'sync.committed' | 'query.failed', systemId: string, matterId: string, taskId: string): Promise<void>;
 }
@@ -55,7 +56,7 @@ export class ReturnBatchService {
     try {return await operation();} finally {release();}
   }
 
-  async submit(systemInput:unknown,input:unknown):Promise<ReturnBatchCreated> {
+  async submit(systemInput:unknown,input:unknown,resumeTasks?:ReadonlyMap<string,string>):Promise<ReturnBatchCreated> {
     const systemId=parseIdentifier(systemInput,'系统标识'),selection=parseReturnBatchInput(input);
     return this.serialized(async()=>{
       const plugin=this.dependencies.plugin(systemId);
@@ -73,7 +74,7 @@ export class ReturnBatchService {
           const filters={...matter.createDefaultContext().filters,...selection.filtersByMatter?.[matterId],startDate:selection.startDate,endDate:selection.endDate};
           const query=parseQueryContext({page:1,pageSize:200,filters});
           validateFilters(matter.querySchema,query.filters);
-          plans.push({matterId,name:matter.name,query,key:returnTaskFingerprint(systemId,matterId,query.filters)});
+          plans.push({matterId,name:matter.name,query:{...query,...(resumeTasks?.get(matterId)?{resumeFromTaskId:resumeTasks.get(matterId)}:{})},key:returnTaskFingerprint(systemId,matterId,query.filters)});
         } catch(error) {problems.push(`${matter.name}：${error instanceof Error?error.message:'查询条件无效'}`);}
       }
       if (problems.length) throw invalid(problems.join('\n'));
@@ -121,9 +122,44 @@ export class ReturnBatchService {
     const tasks=stored.filter(task=>task.type==='data-return' && task.systemId===systemId && task.details?.returnBatchId===batchId
       && task.matterId && (!allowed || allowed.includes(task.matterId))).map(task=>this.dependencies.tasks().get(task.id)??task);
     if (!tasks.length) throw invalid('回流任务组不存在或当前无权查看');
-    const counts={queued:0,running:0,completed:0,failed:0,cancelled:0,total:tasks.length};
+    const counts={queued:0,running:0,paused:0,completed:0,failed:0,cancelled:0,total:tasks.length};
     for (const task of tasks) counts[task.status]++;
     return {batchId,systemId,tasks,counts};
+  }
+
+  /** Explicit read-only retry; never replay a housing-binding or rental-intake executor. */
+  async resumeTask(taskInput:unknown):Promise<{taskId:string}> {
+    const id=parseIdentifier(taskInput,'任务标识');
+    return this.serialized(async()=>{
+      const original=await this.dependencies.storedTask?.(id);
+      if(!original||original.type!=='data-return'||!['failed','cancelled'].includes(original.status)
+        ||!original.systemId||!original.matterId||original.systemId==='shenzhen-one-window')throw invalid('该任务不能从此入口继续，请使用对应业务工作区');
+      const {systemId,matterId}=original;
+      await this.dependencies.requireLicense(systemId,matterId);
+      const plugin=this.dependencies.plugin(systemId),matter=plugin?.matters.find(item=>item.id===matterId);
+      if(!plugin||!matter||matter.executionMode!=='one-click-return')throw invalid('原业务事项暂不支持继续回流');
+      assertMatterQueryAvailable(matter);
+      const query=parseQueryContext(original.details?.returnContext);validateFilters(matter.querySchema,query.filters);
+      if((await plugin.getSessionState()).status!=='authenticated')throw new AppError('SYSTEM_LOGIN_REQUIRED','请先重新登录该业务系统后继续');
+      const key=returnTaskFingerprint(systemId,matterId,query.filters);
+      if(this.dependencies.tasks().list().some(t=>t.type==='data-return'&&t.systemId===systemId&&t.matterId===matterId&&['queued','running'].includes(t.status)
+        &&t.details?.returnFingerprint===key))throw invalid('相同条件的任务已在队列中');
+      const retryQuery={...query,resumeFromTaskId:id};
+      this.dependencies.tasks().resumeSystem(systemId);
+      const created=await this.dependencies.tasks().enqueueBatch([{
+        name:original.name,metadata:{type:'data-return',systemId,matterId,details:{
+          startDate:query.filters.startDate,endDate:query.filters.endDate,
+          ...(systemId==='guangdong-hrss'?hrssReturnDateDetails(matterId,query.filters):{}),
+          returnContext:structuredClone(query),returnFingerprint:key,resumedFromTaskId:id,
+        }},executor:async context=>{
+          try{await this.dependencies.requireLicense(systemId,matterId);return await this.dependencies.execute(systemId,matterId,context,retryQuery);}
+          catch(error){if(!context.signal.aborted){const state=await plugin.getSessionState().catch(()=>undefined);
+            if(state&&['logged-out','expired'].includes(state.status))this.dependencies.tasks().pauseSystem(systemId,'等待重新登录后继续回流');}throw error;}
+        },
+      }]);
+      void created[0].completion.then(async t=>{try{await this.dependencies.audit?.(t.status==='completed'?'sync.committed':'query.failed',systemId,matterId,t.id);}catch{console.warn('续采任务审计暂未保存',{systemId});}},()=>{});
+      return{taskId:created[0].task.id};
+    });
   }
 
   async cancelPending(systemId:unknown,batchId:unknown):Promise<{cancelled:number}> {
@@ -148,7 +184,7 @@ export class ReturnBatchService {
       if (startDate!==query.filters.startDate || endDate!==query.filters.endDate) throw invalid('原任务组的日期快照不一致');
       filtersByMatter[task.matterId!]=query.filters;
     }
-    return this.submit(batch.systemId,{matterIds:failed.map(task=>task.matterId!),startDate,endDate,filtersByMatter});
+    return this.submit(batch.systemId,{matterIds:failed.map(task=>task.matterId!),startDate,endDate,filtersByMatter},new Map(failed.map(t=>[t.matterId!,t.id])));
   }
 
   onSessionState(systemId:string,status:string):void { if (status==='authenticated') this.dependencies.tasks().resumeSystem(systemId); }

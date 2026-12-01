@@ -31,7 +31,7 @@ describe('batch return registration and authorization',()=>{
         createDefaultContext:()=>({page:1,pageSize:200,filters:{startDate:'2020-01-01',endDate:'2020-01-02',kind:index===0?'a':'b'}}),query:async()=>({rows:[],total:0,page:1,pageSize:200})}))};
     execute.mockResolvedValue({total:0});
     service=new ReturnBatchService({plugin:id=>id===systemId?plugin:undefined,requireLicense:async(id,matter)=>{assertSystemLicensed(grant,id,matter);return grant;},tasks:()=>tasks,
-      storedTasks:(id,batch)=>store.returnBatchTasks(id,batch),execute});
+      storedTasks:(id,batch)=>store.returnBatchTasks(id,batch),storedTask:id=>store.getTask(id),execute});
   });
   afterEach(async()=>{for(const release of releases.splice(0))release();for(const task of tasks.list())if(task.status==='queued')tasks.cancel(task.id);await until(()=>tasks.list().every(task=>!['queued','running'].includes(task.status)));await tick();await tick();await db.close();vi.restoreAllMocks();});
 
@@ -91,6 +91,26 @@ describe('batch return registration and authorization',()=>{
     expect(tasks.get(retry.taskIds[0])?.details?.returnContext).toMatchObject({filters:{startDate:'2026-11-01',endDate:'2026-11-25',kind:'a'}});
     expect((await service.get(systemId,first.batchId)).counts).toMatchObject({completed:1,failed:1,cancelled:1});
     expect(execute.mock.calls.filter(call=>call[1]==='first')).toHaveLength(1);
+  });
+
+  it('continues a single readonly failure with persisted filters, rejects duplicate clicks and write tasks',async()=>{
+    execute.mockRejectedValueOnce(new Error('failed day'));
+    const first=await service.submit(systemId,{...input(),matterIds:['first']});await until(()=>tasks.get(first.taskIds[0])?.status==='failed');await tick();
+    const pending=hold();execute.mockImplementation(async()=>pending);
+    const attempts=await Promise.allSettled([service.resumeTask(first.taskIds[0]),service.resumeTask(first.taskIds[0])]);
+    expect(attempts.filter(r=>r.status==='fulfilled')).toHaveLength(1);expect(attempts.filter(r=>r.status==='rejected')).toHaveLength(1);
+    await until(()=>execute.mock.calls.length===2);
+    expect(execute.mock.calls[1][3]).toMatchObject({resumeFromTaskId:first.taskIds[0],filters:{startDate:'2026-11-01',endDate:'2026-11-25',kind:'a'}});
+    expect(tasks.list().find(t=>t.details?.resumedFromTaskId===first.taskIds[0])?.details?.returnBatchId).toBeUndefined();
+    await store.save({id:'write-task',type:'rental-intake',name:'受理',status:'failed',progress:{current:0},createdAt:1,systemId,matterId:'first'});
+    await expect(service.resumeTask('write-task')).rejects.toThrow('不能从此入口');
+  });
+
+  it('rechecks permission and login before any single-task continuation',async()=>{
+    execute.mockRejectedValueOnce(new Error('fixture'));
+    const first=await service.submit(systemId,{...input(),matterIds:['first']});await until(()=>tasks.get(first.taskIds[0])?.status==='failed');await tick();
+    loggedIn=false;await expect(service.resumeTask(first.taskIds[0])).rejects.toMatchObject({code:'SYSTEM_LOGIN_REQUIRED'});
+    loggedIn=true;grant.allowedMatters={[systemId]:['second']};await expect(service.resumeTask(first.taskIds[0])).rejects.toThrow();expect(execute).toHaveBeenCalledTimes(1);
   });
 
   it('pauses only the expired source and resumes pending work after authentication',async()=>{

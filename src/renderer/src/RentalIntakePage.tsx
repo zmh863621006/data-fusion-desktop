@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RentalIntakeData, RentalIntakeField, RentalIntakeGroup, RentalIntakeIssue, RentalIntakeMatterId } from '../../core/rental-intake/types';
-import type { RentalImportPreview, RentalIntakeApi, RentalIntakeCreate, RentalIntakeDetail, RentalIntakeJob, RentalIntakePhase, RentalIntakeState } from '../../core/rental-intake/workflow-types';
+import type { RentalImportPreview, RentalIntakeApi, RentalIntakeCreate, RentalIntakeDetail, RentalIntakeJob, RentalIntakePhase, RentalIntakeState, RentalIntakeDraftInput } from '../../core/rental-intake/workflow-types';
 import { RENTAL_INTAKE_MATTERS, rentalIntakeGroups, validateRentalIntakeData } from '../../core/rental-intake/schema';
 import { AppIcon } from './AppIcon';
 import './RentalIntakePage.css';
@@ -106,13 +106,57 @@ export function RentalIntakePage({ matterId, sessionStatus, onLogin, compact = f
   const [selectedId, setSelectedId] = useState(''), [detail, setDetail] = useState<RentalIntakeDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false), [detailError, setDetailError] = useState('');
   const [page, setPage] = useState(1), [revision, setRevision] = useState(0);
+  const [draftReady, setDraftReady] = useState(false), [draftLoading, setDraftLoading] = useState(false);
+  const [draftStatus, setDraftStatus] = useState(''), [draftExpiresAt, setDraftExpiresAt] = useState<number | null>(null);
+  const draftWrite = useRef(0);
+  const pendingDraft = useRef<RentalIntakeDraftInput | null>(null), previewMatter = useRef<RentalIntakeMatterId | null>(null);
   const mounted = useRef(false), actionInFlight = useRef(false), generation = useRef(0), currentMatter = useRef(matterId);
   currentMatter.current = matterId;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current++; }; }, []);
   useEffect(() => {
     generation.current++; setPreview(null); setData(null); setApplicantSide(''); setApplicantIndex(0); setBaseExtra({});
     setMaterialsConfirmed(false); setMessage(''); setBusy(''); setPage(1); setSelectedId(''); setDetail(null); setList({ jobs: [], total: 0 });
+    setDraftReady(false); setDraftStatus(''); setDraftExpiresAt(null); previewMatter.current = null;
   }, [matterId]);
+  useEffect(() => {
+    let disposed = false;
+    const scope = matterId, version = generation.current;
+    if (!api?.restoreDraft) { setDraftReady(true); return; }
+    setDraftLoading(true);
+    void api.restoreDraft(scope).then(saved => {
+      if (disposed || currentMatter.current !== scope || generation.current !== version || !saved) return;
+      previewMatter.current = scope;
+      setPreview(saved.preview); setData(saved.input.data); setApplicantSide(saved.input.applicantSide);
+      setApplicantIndex(saved.input.applicantIndex); setBaseExtra(saved.input.baseExtra); setMaterialsConfirmed(false);
+      setDraftExpiresAt(saved.expiresAt); setDraftStatus(`已恢复 ${timestamp(saved.savedAt)} 保存的本机草稿，请重新核对申请主体和材料。`);
+    }).catch(cause => { if (!disposed) setDraftStatus(messageFor(cause, '本机草稿暂时无法恢复，可以重新导入申请表。')); })
+      .finally(() => { if (!disposed) { setDraftLoading(false); setDraftReady(true); } });
+    return () => { disposed = true; };
+  }, [api, matterId]);
+  useEffect(() => () => {
+    const pending = pendingDraft.current;
+    if (pending?.matterId === matterId && api?.saveDraft) {
+      pendingDraft.current = null;
+      void api.saveDraft(pending).catch(() => console.warn('本机受理草稿未能保存，请保留原申请表'));
+    }
+  }, [api, matterId]);
+  useEffect(() => {
+    const version = ++draftWrite.current;
+    if (!draftReady || !api?.saveDraft || !preview || !data || busy === 'create' || previewMatter.current !== matterId) return;
+    const scope = matterId;
+    const snapshot: RentalIntakeDraftInput = { matterId: scope, importId: preview.importId, data, applicantSide, applicantIndex, baseExtra };
+    pendingDraft.current = snapshot;
+    const timer = setTimeout(() => {
+      setDraftStatus('正在保护本机草稿…');
+      void api.saveDraft(snapshot)
+        .then(saved => { if (mounted.current && currentMatter.current === scope && draftWrite.current === version) {
+          if (pendingDraft.current === snapshot) pendingDraft.current = null;
+          setDraftExpiresAt(saved.expiresAt); setDraftStatus(`本机草稿已加密保存 · ${timestamp(saved.savedAt)}`);
+        } }).catch(cause => { if (mounted.current && currentMatter.current === scope && draftWrite.current === version)
+          setDraftStatus(messageFor(cause, '本机草稿未能保存，请保留原申请表。')); });
+    }, 500);
+    return () => { clearTimeout(timer); if (draftWrite.current === version) draftWrite.current++; };
+  }, [api, matterId, draftReady, preview, data, applicantSide, applicantIndex, baseExtra, busy]);
   useEffect(() => {
     let disposed = false, active = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -169,6 +213,7 @@ export function RentalIntakePage({ matterId, sessionStatus, onLogin, compact = f
     void perform('import', async (client, current) => {
       const result = await client.importWord(matterId);
       if (!current() || !result) return;
+      previewMatter.current = matterId;
       setPreview(result); setData(result.data); setApplicantSide(''); setApplicantIndex(0); setBaseExtra({}); setMaterialsConfirmed(false);
       setMessage(result.issues.length ? `已读取申请表，发现 ${result.issues.length} 项内容需要补充或修正。` : '已读取申请表，请核对内容、选择申请主体并确认材料。');
     });
@@ -178,7 +223,8 @@ export function RentalIntakePage({ matterId, sessionStatus, onLogin, compact = f
     const input: RentalIntakeCreate = { matterId, importId: preview.importId, data, applicantSide, applicantIndex, baseExtra, materialsConfirmed };
     void perform('create', async (client, current) => {
       const job = await client.create(input); if (!current()) return;
-      setPreview(null); setData(null); setMaterialsConfirmed(false); setSelectedId(job.id); setPage(1); setRevision(value => value + 1);
+      pendingDraft.current = null; previewMatter.current = null;
+      setPreview(null); setData(null); setMaterialsConfirmed(false); setDraftExpiresAt(null); setDraftStatus('任务已创建，对应草稿已清除。'); setSelectedId(job.id); setPage(1); setRevision(value => value + 1);
       setMessage('受理任务已创建，可以在下方查看执行进度。');
     });
   }
@@ -195,7 +241,8 @@ export function RentalIntakePage({ matterId, sessionStatus, onLogin, compact = f
     <section className="panel rental-intake-create-panel">
       <header className="rental-intake-heading"><div><span className="rental-intake-eyebrow">街道办 · 办件辅助</span><h2>{matterName}</h2><p>导入填写好的申请表，补齐资料后创建一条顺序执行的受理任务。</p></div>{compact && onOpenWorkspace && <button type="button" className="text-button" onClick={onOpenWorkspace}>全部任务<AppIcon name="chevron" size={15} /></button>}</header>
       <ol className="rental-intake-flow" aria-label="申请表办理流程"><li><b>1</b>导入 Word</li><li><b>2</b>校验与补填</li><li><b>3</b>确认材料</li><li><b>4</b>自动受理</li></ol>
-      <div className="rental-intake-upload"><div><h3>申请表</h3><p>支持 .doc、.docx。文档中的所有适用业务字段均为必填，识别结果可直接修改。</p></div><button type="button" className="secondary" disabled={!api || Boolean(busy)} onClick={importWord}><AppIcon name="upload" size={17} />{busy === 'import' ? '正在读取…' : preview ? '重新导入 Word' : '导入 Word'}</button></div>
+      <div className="rental-intake-upload"><div><h3>申请表</h3><p>支持 .doc、.docx。文档中的所有适用业务字段均为必填，识别结果可直接修改。</p></div><button type="button" className="secondary" disabled={!api || Boolean(busy) || draftLoading} onClick={importWord}><AppIcon name="upload" size={17} />{busy === 'import' ? '正在读取…' : preview ? '重新导入 Word' : '导入 Word'}</button></div>
+      <p className="rental-intake-draft-notice" role="status">{draftLoading ? '正在检查本机草稿…' : draftStatus || '补填内容会在本机加密保存24小时，重新打开后可恢复；不会自动提交受理。'}{draftExpiresAt && ` · 有效至 ${timestamp(draftExpiresAt)}`}</p>
       {message && <p className="rental-intake-message" role="status">{message}</p>}
       {preview && data && <>
         <div className="rental-intake-file"><AppIcon name="document" size={18} /><strong>{preview.fileName}</strong></div>

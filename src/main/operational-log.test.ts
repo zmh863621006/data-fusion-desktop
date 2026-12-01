@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -19,6 +19,8 @@ describe('operational log redaction', () => {
     'Cookie: SID=cookie-secret; path=/',
     'DFL1.license-secret',
     '{"password":"password-secret","token":"token-secret"}',
+    'https://source.invalid/?sso_code=sso-secret&store_code=store-secret',
+    '{"Access-Token":"access-secret","X-Import-Key":"import-secret"}',
   ])('removes credentials from %s', (input) => {
     const output = redactOperationalLogText(input);
     expect(output).not.toContain('-secret');
@@ -31,6 +33,13 @@ describe('operational log redaction', () => {
 });
 
 describe('OperationalLogService', () => {
+  it('returns the latest numeric log volume before a full earlier volume', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'data-fusion-log-volumes-')); temporaryDirectories.push(directory);
+    const service = new OperationalLogService(); service.initialize(directory, '1.2.3');
+    const stem = service.getDirectory() + '/app-2099-12-01';
+    for (const volume of [0, 1, 9, 10]) writeFileSync(stem + (volume ? '-' + volume : '') + '.jsonl', JSON.stringify({ timestamp: volume, level: 'error', source: 'fixture', message: 'volume-' + volume }) + '\n');
+    expect(service.list({ level: 'error', limit: 2 }).map(row => row.message)).toEqual(['volume-10', 'volume-9']);
+  });
   it('writes, filters and exports sanitized JSONL entries', () => {
     const directory = mkdtempSync(join(tmpdir(), 'data-fusion-log-'));
     temporaryDirectories.push(directory);

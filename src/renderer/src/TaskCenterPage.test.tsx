@@ -7,7 +7,7 @@ const task = (id: string, matterId: string): RuntimeTask => ({ id, name: matterI
   status: 'queued', progress: { current: 0 }, createdAt: 1, details: { returnBatchId: 'batch-a',
     returnContext: { page: 1, pageSize: 200, filters: { startDate: '2026-11-01', endDate: '2026-11-25' } } } });
 const batch = (): ReturnBatchSnapshot => ({ batchId: 'batch-a', systemId: 'guangdong-hrss', tasks: [task('a', 'unemployment'), task('b', 'startup-training')],
-  counts: { total: 2, queued: 2, running: 0, completed: 0, failed: 0, cancelled: 0 } });
+  counts: { total: 2, queued: 2, running: 0, paused: 0, completed: 0, failed: 0, cancelled: 0 } });
 const api = (snapshot = batch()) => ({ tasks: { page: vi.fn(async () => ({ rows: [task('a', 'unemployment')], total: 1 })), cancel: vi.fn(async () => true) },
   returnBatches: { get: vi.fn(async () => snapshot), cancelPending: vi.fn(async () => ({ cancelled: 0 })), retryFailed: vi.fn(async () => ({ batchId: 'retry-batch', taskIds: ['new-task'], count: 1 })) } });
 
@@ -40,7 +40,7 @@ describe('task centre scope and date semantics', () => {
     expect(returnBatchPeriod(null)).toBe('以各业务任务保存的条件为准');
   });
   it('renders confirmed zero counts alongside failures without merging their state labels', () => {
-    const snapshot = batch(); snapshot.counts = { total: 2, queued: 0, running: 0, completed: 1, failed: 1, cancelled: 0 };
+    const snapshot = batch(); snapshot.counts = { total: 2, queued: 0, running: 0, paused: 0, completed: 1, failed: 1, cancelled: 0 };
     const html = renderToStaticMarkup(<ReturnBatchSummary batch={snapshot} />);
     expect(html).toContain('aria-label="本批次任务统计"');
     for (const label of ['业务总数', '等待', '执行中', '完成', '失败', '取消']) expect(html).toContain(`<dt>${label}</dt>`);

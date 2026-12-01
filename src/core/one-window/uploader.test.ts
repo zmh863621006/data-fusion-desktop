@@ -79,7 +79,7 @@ describe('one-window direct Excel uploads', () => {
     for (const change of cases) {
       const f = await fixture(), value = structuredClone(f.prepared);
       change(value); f.reply(value);
-      await expect(f.uploader.upload(f.file)).rejects.toThrow(/后台推送地址|后台推送授权/);
+      await expect(f.uploader.upload(f.file)).rejects.toThrow(/文件上传地址|文件上传授权/);
       expect(f.calls).toHaveLength(1);
     }
   });
@@ -90,7 +90,7 @@ describe('one-window direct Excel uploads', () => {
     await expect(noLicense.upload(f.file)).rejects.toThrow('有效设备授权');
     expect(f.calls).toHaveLength(0);
     const cancelled = new AbortController(); cancelled.abort();
-    await expect(f.uploader.upload(f.file, cancelled.signal)).rejects.toThrow('推送后台已取消');
+    await expect(f.uploader.upload(f.file, cancelled.signal)).rejects.toThrow('文件上传已取消');
     expect(f.calls).toHaveLength(0);
     const disconnected = new OneWindowUploader(origin, f.authorization, vi.fn(async () => { throw new Error(signedUrl); }) as typeof fetch);
     await expect(disconnected.upload(f.file)).rejects.toThrow('连接失败');

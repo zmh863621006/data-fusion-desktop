@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { finished } from 'node:stream/promises';
 import { createPackage, listPackage } from '@electron/asar';
-import { PROJECT, inside, parseArguments, checkedVersion, checkedTarget, laneForTarget, checkedBackend,
+import { PROJECT, inside, parseArguments, checkedVersion, checkedTarget, laneForTarget, checkedBackend, checkedChannel,
   ordinary, digestFile, copyTree, excludedPath, readJson } from './business-package-common.mjs';
 
 export async function createCompleteAsar(source, destination, pack = createPackage) {
@@ -49,13 +49,14 @@ export async function buildBusinessPayload(options = {}) {
   const version = checkedVersion(options.version ?? sourcePackage.version);
   const target = checkedTarget({ platform: options.platform ?? process.platform, arch: options.arch ?? process.arch,
     variant: options.variant ?? 'standard', electronMajor: Number(options.electronMajor ?? 44) });
-  const metadata = { schema: 1, product: 'data-fusion-desktop', version,
+  const channel = checkedChannel(options.channel);
+  const metadata = { schema: 1, product: 'data-fusion-desktop', version, ...(channel === 'internal' ? { channel } : {}),
     minShellVersion: checkedVersion(options.minShellVersion ?? '1.1.0', 'minimum shell version'), target,
     backend: checkedBackend(options.backendOrigin ?? 'https://193.112.96.168', Number(options.backendRevision ?? 1)), entry: 'out/main/index.js' };
   const source = resolve(root, options.source ?? (target.electronMajor === 22 ? 'out-win7' : 'out'));
   assert(inside(source, root) && !excludedPath(relative(root, source).replaceAll('\\', '/')), 'Business source must be inside the project');
   for (const name of ['main/index.js', 'preload/index.js', 'renderer/index.html']) await ordinary(join(source, name));
-  const output = resolve(root, options.outputRoot ?? join('release', version, 'business'), laneForTarget(target));
+  const output = resolve(root, options.outputRoot ?? join('release', version, 'business', ...(channel === 'internal' ? ['internal'] : [])), laneForTarget(target));
   assert(inside(output, root) && !inside(output, source), 'Output must stay in the project outside source');
   const stagingRoot = join(root, '.tmp/business-payload'); await mkdir(stagingRoot, { recursive: true }); await ordinary(stagingRoot, true);
   const stage = await mkdtemp(join(stagingRoot, laneForTarget(target) + '-'));
@@ -82,7 +83,7 @@ export async function buildBusinessPayload(options = {}) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const args = parseArguments(process.argv.slice(2), ['version', 'platform', 'arch', 'variant', 'electron-major', 'min-shell-version', 'source', 'output-root', 'backend-origin', 'backend-revision']);
+  const args = parseArguments(process.argv.slice(2), ['version', 'platform', 'arch', 'variant', 'electron-major', 'min-shell-version', 'source', 'output-root', 'backend-origin', 'backend-revision', 'channel']);
   const options = Object.fromEntries(Object.entries(args).map(([key, value]) => [key.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()), value]));
   const receipt = await buildBusinessPayload(options);
   console.log(JSON.stringify({ file: receipt.file, bytes: receipt.bytes, sha256: receipt.sha256, target: receipt.metadata.target, receipt: receipt.receipt }));

@@ -7,6 +7,8 @@ interface Dependencies {
   busy(): boolean;
   restart(): Promise<void>;
   changed(state: AutomaticUpdateState): void;
+  /** A negative value defers background traffic; a manual check remains available. */
+  networkOnline?(): boolean;
 }
 export interface BusinessUpdateCheckResult {
   configured: true;
@@ -20,6 +22,7 @@ export class StartupBusinessUpdates {
   private state: AutomaticUpdateState;
   private checking?: Promise<BusinessUpdateCheckResult>;
   private startupRetryTimer?: ReturnType<typeof setTimeout>;
+  private periodicTimer?: ReturnType<typeof setTimeout>;
   private automaticWork?: Promise<void>;
   private started = false;
   private stopped = false;
@@ -32,6 +35,7 @@ export class StartupBusinessUpdates {
   start(): void {
     if (this.started || this.stopped) return;
     this.started = true;
+    this.schedulePeriodic(4 * 60 * 60_000);
     // The immutable bootstrap owns the startup gate. Retry only its offline fallback,
     // after the application has opened and cold network setup has had time to finish.
     if (!this.deps.context.offline || !this.state.offline) return;
@@ -41,7 +45,22 @@ export class StartupBusinessUpdates {
     }, 10_000);
     this.startupRetryTimer.unref?.();
   }
-  requestCheckSoon(): void { /* Account/settings changes cannot weaken or duplicate the startup gate. */ }
+  requestCheckSoon(): void {
+    if (this.started && !this.stopped) this.schedulePeriodic(1_000);
+  }
+  private schedulePeriodic(delay: number): void {
+    clearTimeout(this.periodicTimer);
+    if (!this.started || this.stopped) return;
+    this.periodicTimer = setTimeout(() => {
+      this.periodicTimer = undefined;
+      this.automaticWork = (async () => {
+        if (this.stopped) return;
+        if (this.deps.networkOnline?.() === false) { this.schedulePeriodic(60_000); return; }
+        try { await this.check(); } catch { /* The current work stays usable; check exposes its status. */ }
+      })();
+    }, delay);
+    this.periodicTimer.unref?.();
+  }
   private clearStartupRetry(): void {
     clearTimeout(this.startupRetryTimer);
     this.startupRetryTimer = undefined;
@@ -86,7 +105,10 @@ export class StartupBusinessUpdates {
       }
     })();
     this.checking = work;
-    try { return await work; } finally { if (this.checking === work) this.checking = undefined; }
+    try { return await work; } finally {
+      if (this.checking === work) this.checking = undefined;
+      this.schedulePeriodic(this.state.offline || this.state.status === 'error' ? 60_000 : 4 * 60 * 60_000);
+    }
   }
   async download(): Promise<void> { await this.check(); }
   async install(): Promise<void> {
@@ -98,7 +120,7 @@ export class StartupBusinessUpdates {
   }
   async stop(): Promise<void> {
     if (!this.stopped) {
-      this.stopped = true; this.clearStartupRetry(); this.deps.context.cancelCheck?.();
+      this.stopped = true; this.clearStartupRetry(); clearTimeout(this.periodicTimer); this.deps.context.cancelCheck?.();
     }
     await Promise.allSettled([this.checking, this.automaticWork].filter(Boolean));
   }
