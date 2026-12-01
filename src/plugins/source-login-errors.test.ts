@@ -13,6 +13,8 @@ describe('observed source authentication failures', () => {
     const message = equipmentLoginError('https://xtbg.gdzwfw.gov.cn/zwrz/rz/sso/oauth/authorize', '{"status":"-1","message":"服务器内部错误...","token":"must-not-leak"}');
     expect(message).toContain('授权未完成'); expect(message).not.toContain('must-not-leak');
     expect(equipmentLoginError('https://xtbg.gdzwfw.gov.cn/zwrz/rz/sso/oauth/authorize', '美观输出\n{"status":"-1","message":"服务器内部错误..."}')).toBe(message);
+    expect(equipmentLoginError('https://xtbg.gdzwfw.gov.cn/zwrz/rz/sso//oauth/authorize?store_code=must-not-leak', '{"status":"-1","message":"服务器内部错误..."}')).toBe(message);
+    expect(equipmentLoginError('https://xtbg.gdzwfw.gov.cn/zwrz/rz/sso/other/oauth/authorize', '{"status":"-1","message":"服务器内部错误..."}')).toBeUndefined();
     expect(equipmentLoginError('https://xtbg.gdzwfw.gov.cn/zwrz/login', '<h1>用户登录</h1>')).toBeUndefined();
     expect(equipmentLoginError('https://other.invalid/zwrz/rz/sso/oauth/authorize', '{"status":"-1","message":"服务器内部错误"}')).toBeUndefined();
   });

@@ -163,6 +163,10 @@ it('monitors the workbench and invalidates the session on explicit rejection or 
   const { plugin, observer } = await connectedPlugin(fetcher);
   const recovery = plugin.sessionRecovery!;
   expect(new URL(EQUIPMENT_LOGIN_URL).searchParams.get('redirect_uri')).toBe(EQUIPMENT_HOME_URL + 'api/oauth/gov/new/code');
+  expect(new URL(EQUIPMENT_LOGIN_URL).pathname).toBe('/zwrz/rz/sso/oauth/authorize');
+  expect(new URL(EQUIPMENT_LOGIN_URL).searchParams.get('client_id')).toBe('zwrz_gdtzsb');
+  expect(new URL(EQUIPMENT_LOGIN_URL).searchParams.has('appid')).toBe(false);
+  expect(new URL(EQUIPMENT_LOGIN_URL).searchParams.has('pvfm_flag')).toBe(false);
   plugin.loginPage!.onNavigate!(EQUIPMENT_HOME_URL + 'index.html?unused=discard#/home');
   plugin.loginPage!.onNavigate!(EQUIPMENT_HOME_URL + 'api/oauth/gov/new/code?code=fixture');
   expect(await recovery.snapshot()).toEqual({ token, home: EQUIPMENT_HOME_URL + 'index.html#/home' });

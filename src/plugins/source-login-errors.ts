@@ -1,7 +1,9 @@
 /** Interpret only observed authentication failures, returning fixed text without tickets/session IDs. */
 export function equipmentLoginError(url: string, bodyText: string): string | undefined {
   const page = new URL(url);
-  if (page.origin !== 'https://xtbg.gdzwfw.gov.cn' || page.pathname !== '/zwrz/rz/sso/oauth/authorize') return;
+  // The source QR callback has also been observed with sso//oauth. Recognize
+  // that error document without rewriting or replaying its one-time store_code.
+  if (page.origin !== 'https://xtbg.gdzwfw.gov.cn' || !/^\/zwrz\/rz\/sso\/+oauth\/authorize$/.test(page.pathname)) return;
   try {
     // Chromium's JSON viewer can prepend a localized "pretty print" label.
     const first = bodyText.indexOf('{'), last = bodyText.lastIndexOf('}');

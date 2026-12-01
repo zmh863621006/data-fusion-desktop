@@ -10,9 +10,11 @@ export const EQUIPMENT_SSO_ORIGIN = 'https://xtbg.gdzwfw.gov.cn';
 const PORTAL_PATH = '/tzsbgov/zwfw/';
 export const EQUIPMENT_HOME_URL = EQUIPMENT_ORIGIN + PORTAL_PATH;
 export const EQUIPMENT_API = EQUIPMENT_HOME_URL + 'api/semms/';
-export const EQUIPMENT_LOGIN_URL = EQUIPMENT_SSO_ORIGIN + '/zwrz/login?' + new URLSearchParams({
-  appid: 'wl2bee594e73', agentid: '1002048', client_id: 'zwrz_gdtzsb', response_type: 'code', scope: 'all',
-  redirect_uri: EQUIPMENT_HOME_URL + 'api/oauth/gov/new/code', pvfm_flag: 'true',
+// Use the business portal's actual authorization entry. Its 302 initializes
+// USERCENTER_SESSION before it supplies the login page's appid/agentid options.
+export const EQUIPMENT_LOGIN_URL = EQUIPMENT_SSO_ORIGIN + '/zwrz/rz/sso/oauth/authorize?' + new URLSearchParams({
+  client_id: 'zwrz_gdtzsb', response_type: 'code', scope: 'all',
+  redirect_uri: EQUIPMENT_HOME_URL + 'api/oauth/gov/new/code',
 });
 export const EQUIPMENT_PARTITION = 'persist:guangdong-special-equipment';
 export function equipmentLoginPage(value: string): boolean {
