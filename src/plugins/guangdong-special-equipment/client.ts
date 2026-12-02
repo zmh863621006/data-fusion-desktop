@@ -14,6 +14,7 @@ export interface EquipmentClientOptions {
 }
 
 const MAX_ROWS = 50_000;
+const MAX_REQUEST_ATTEMPTS = 2;
 const WORKBENCH_PATH = 'workbench/info';
 const record = (value: unknown): value is EquipmentRow => !!value && typeof value === 'object' && !Array.isArray(value);
 export const sourceText = (value: unknown) => typeof value === 'string' || (typeof value === 'number' && Number.isSafeInteger(value))
@@ -24,6 +25,19 @@ const LIST_PATHS: Record<EquipmentReadKind, string> = {
   registration: 'registerPreserve/queryMultipleTask',
   personnel: 'exam/queryMultipleTask',
 };
+
+// Keep diagnostics useful without retaining business identifiers, filters, tokens or response messages.
+function requestOperation(path: string): string {
+  if (path === WORKBENCH_PATH) return 'session-check';
+  if (path.startsWith(LIST_PATHS.registration + '/')) return 'registration-list';
+  if (path.startsWith(LIST_PATHS.personnel + '/')) return 'personnel-list';
+  if (path.startsWith('registerPreserveEqu/showEquInfo/')) return 'equipment-list';
+  if (path.startsWith('registerDocumentAttachment/findAttachmentList?')) return 'registration-documents';
+  if (path.startsWith('exam/findApplicationById/')) return 'personnel-detail';
+  if (path.startsWith('exam/findFile/')) return 'personnel-documents';
+  return 'unknown';
+}
+const diagnosticStatus = (value: unknown) => /^\d{3}$/.test(sourceText(value)) ? sourceText(value) : undefined;
 
 function listFilters(kind: EquipmentReadKind, date: string, city: string): EquipmentRow {
   return kind === 'registration'
@@ -70,7 +84,7 @@ export class SpecialEquipmentClient {
     this.fetcher = options.fetcher ?? ((url, init) => session.fromPartition(EQUIPMENT_PARTITION).fetch(url, init));
     // The personnel list can take over 20 seconds even for a single day's data.
     // Keep bounded retries; session verification still has its caller's shorter deadline.
-    this.gate = new RequestGate({ timeoutMs: 60_000, maxAttempts: 2, retryDelayMs: 600, minimumIntervalMs: options.minimumIntervalMs ?? 250 });
+    this.gate = new RequestGate({ timeoutMs: 60_000, maxAttempts: MAX_REQUEST_ATTEMPTS, retryDelayMs: 600, minimumIntervalMs: options.minimumIntervalMs ?? 250 });
   }
 
   apiCredentials() {
@@ -195,12 +209,15 @@ export class SpecialEquipmentClient {
 
   private async request(revision: number, path: string, params?: EquipmentRow, outerSignal?: AbortSignal) {
     const checksLogin = path === WORKBENCH_PATH;
-    const checkAuthorization = (status: string) => {
-      if (status === '401' || (status === '403' && checksLogin)) this.rejectToken(revision);
-      if (status === '403') throw sourceFailure('特种设备系统拒绝访问该接口，请核对原系统账号权限');
+    const operation = requestOperation(path);
+    let attempt = 0;
+    const checkAuthorization = (...statuses: string[]) => {
+      if (statuses.includes('401') || (statuses.includes('403') && checksLogin)) this.rejectToken(revision);
+      if (statuses.includes('403')) throw sourceFailure('特种设备系统拒绝访问该接口，请核对原系统账号权限');
     };
     return this.gate.execute(async (signal) => {
       this.assertSession(revision);
+      attempt++;
       let response: Response;
       try {
         response = await this.fetcher(EQUIPMENT_API + path, {
@@ -222,11 +239,29 @@ export class SpecialEquipmentClient {
       catch { throw sourceFailure('特种设备接口未返回有效 JSON，请在原系统核对登录状态'); }
       this.assertSession(revision);
       if (!record(reply)) throw sourceFailure('特种设备系统返回的数据格式异常');
-      checkAuthorization(sourceText(reply.status ?? reply.code));
+      // Some source replies contain both fields; a generic HTTP-style status must not hide an auth rejection.
+      checkAuthorization(sourceText(reply.status), sourceText(reply.code));
       if (checksLogin && (sourceText(reply.status) !== '200' || reply.success !== true)) {
         throw sourceFailure('特种设备工作台暂时无法验证登录');
       }
-      if (!Object.hasOwn(reply, 'data') || reply.success === false) throw sourceFailure('特种设备系统未返回有效业务数据');
+      const rejection = [reply.status, reply.code].map(diagnosticStatus).find(status => status?.startsWith('4'));
+      if (rejection || !Object.hasOwn(reply, 'data') || reply.success === false) {
+        const retryable = !rejection && operation !== 'unknown' && !checksLogin;
+        const diagnostic = {
+          operation, reason: rejection ? 'source-rejection' : reply.success === false ? 'unsuccessful-response' : 'missing-data',
+          httpStatus: response.status, sourceStatus: diagnosticStatus(reply.status), sourceCode: diagnosticStatus(reply.code),
+          attempt, maxAttempts: MAX_REQUEST_ATTEMPTS, retrying: retryable && attempt < MAX_REQUEST_ATTEMPTS,
+        };
+        console.warn('特种设备接口响应异常', diagnostic);
+        // These endpoints only read data, even when the source uses POST. Retry the failed request,
+        // keeping completed pages intact. Structural data checks and login failures remain terminal.
+        const message = rejection === '429' ? '特种设备系统提示请求频繁，请稍后继续回流'
+          : rejection ? `特种设备系统拒绝该查询（业务状态 ${rejection}），请核对查询条件或账号权限`
+          : '特种设备系统未返回有效业务数据'
+            + (retryable && attempt === MAX_REQUEST_ATTEMPTS ? '，自动重试后仍未成功，请稍后继续回流' : '');
+        throw new AppError(rejection === '429' ? 'REMOTE_RATE_LIMITED' : 'REMOTE_REQUEST_FAILED', message,
+          { retryable, ...diagnostic });
+      }
       return reply.data;
     }, outerSignal);
   }
