@@ -68,6 +68,7 @@ export class LocalLicenseService implements LicenseService {
         allowExport: true,
         allowAutoSync: true,
         allowAutoUpdate: false,
+        allowWindowWorkload: true,
       };
       await this.persist({ developmentGrant: grant, activatedAt: Date.now() }, revision);
       return grant;
@@ -214,7 +215,7 @@ export class LocalLicenseService implements LicenseService {
   /** Development licenses follow built-in modules so an existing local grant survives module additions. */
   private currentDevelopmentGrant(grant: LicenseGrant): LicenseGrant {
     const allowedSystems = [...new Set([...grant.allowedSystems, 'market-access', 'government-info', 'transport-practitioner', 'oversize-transport', 'online-car-permit', 'guangdong-hrss', 'shenzhen-hazardous-chemicals'])];
-    return { ...grant, allowedSystems, allowedTools: [...new Set([...(grant.allowedTools ?? []), 'health-publicity'])] };
+    return { ...grant, allowedSystems, allowedTools: [...new Set([...(grant.allowedTools ?? []), 'health-publicity'])], allowWindowWorkload: true };
   }
 
   private async readStored(): Promise<{ stored: StoredLicense | null; error?: string }> {

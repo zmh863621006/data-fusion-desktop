@@ -234,7 +234,7 @@ describe('HRSS complete-list transaction and aggregate boundary', () => {
     const partial = await execute();
     expect(partial.status).toBe('completed');
     expect(partial.result).toMatchObject({ total: 2, skippedRequests: 2, partial: true });
-    expect(partial.progress).toMatchObject({ skippedRequests: 2, message: expect.stringContaining('结果含缺项') });
+    expect(partial.progress).toMatchObject({ skippedRequests: 2, partial: true, message: expect.stringContaining('跳过') });
     expect((await store.listTaskOutput(partial.id)).total).toBe(2);
     expect((await store.listRecords({ systemId, matterId })).total).toBe(2);
     // Warnings must survive a task-engine restart; result is intentionally not stored by TaskStore.
@@ -259,6 +259,15 @@ describe('HRSS complete-list transaction and aggregate boundary', () => {
     await execute();
     expect(await runtime.hrssDashboard()).toMatchObject({ totalRecords: 0, syncState: 'synced' });
     expect((await runtime.hrssDashboard()).matters[0].latestSkippedRequests).toBeUndefined();
+  });
+  it('persists skipped records and actual monthly coverage with successful rows', async () => {
+    query.mockResolvedValueOnce({ rows, page: 1, pageSize: 200, total: 1, skippedRecordCount: 1,
+      collectionRanges: [{ startDate: '2026-11-01', endDate: '2026-11-30', partial: true }] });
+    const task = await execute(); expect(task.status).toBe('completed');
+    expect((await store.getTask(task.id))?.progress).toMatchObject({ current: 1, partial: true, skippedRecords: 1,
+      collectionRanges: [{ startDate: '2026-11-01', endDate: '2026-11-30', partial: true }] });
+    expect((await store.listTaskOutput(task.id)).total).toBe(1);
+    expect((await store.listRecords({ systemId, matterId })).total).toBe(1);
   });
 
   it('keeps the query completion counts in the final persisted task message', async () => {

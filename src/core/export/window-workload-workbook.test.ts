@@ -9,8 +9,8 @@ it('exports separate people, cases and events with complete names and no undecla
     scopes: [{ systemId, matterId, matterName: '测试事项', hasData: true, lastSuccessAt: 1 }], records: [
       { systemId, matterId, recordKey: 'one-case', data: { applyBh: 'one-case', unitName: '测试单位', token: 'PRIVATE-TOKEN',
         handlingRecordStatus: 'collected', handlingRecords: [
-          { operator: '完整姓名甲', organization: '完整机构', handledAt: '2026-12-02 08:00:00', action: '受理', opinion: '完整办理意见', rawResult: '原始办理结果文本', publicityStartedAt: '2026-12-02 10:00:00', verificationResult:'系统核验通过',verificationNote:'完整核验说明', secret: 'PRIVATE-SECRET' },
-          { operator: '完整姓名乙', organization: '完整机构', handledAt: '2026-12-02 09:00:00', action: '审核' },
+          { operator: '完整姓名甲', organization: '示例街道办事处', handledAt: '2026-12-02 08:00:00', step: '受理', action: '受理', opinion: '完整办理意见', rawResult: '原始办理结果文本', publicityStartedAt: '2026-12-02 10:00:00', verificationResult:'系统核验通过',verificationNote:'完整核验说明', secret: 'PRIVATE-SECRET' },
+          { operator: '完整姓名乙', organization: '示例街道办事处', handledAt: '2026-12-02 09:00:00', step: '审核', action: '审核' },
         ] } },
     ] });
   const workbook = new ExcelJS.Workbook();

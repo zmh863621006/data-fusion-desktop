@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildWindowWorkload, defaultWindowWorkloadFilters, normalizeWindowWorkloadFilters,
+import { buildWindowWorkload, defaultWindowWorkloadFilters, mergeWindowCollectionRanges, normalizeWindowWorkloadFilters,
   type WindowWorkloadInput, type WindowWorkloadRecord, type WindowWorkloadScope } from './window-workload';
 import { SHENZHEN_INSURANCE_MATTER, SHENZHEN_POST_MATTER, SHENZHEN_SYSTEM_ID } from '../../plugins/shenzhen-integrated-services/catalog';
 
@@ -108,6 +108,41 @@ describe('actual staff workload rather than collected list length', () => {
     const internalSubmission = build({ records: [row({ handlingRecords: [event({ action: '提交', step: '受理' })] })] });
     expect(internalSubmission.summary).toMatchObject({ eventCount: 1, acceptanceCount: 1 });
   });
+  it('excludes HRSS application nodes without assuming the account id identifies staff', () => {
+    const result = build({ records: [row({ name: '申请甲', handlingRecords: [
+      event({ step: '申请', operator: '申请甲', operatorId: 'SOURCE-USER-A' }),
+      event({ step: '提交申请', operator: '申请乙' }), event({ operator: '窗口人员' }),
+    ] })] });
+    expect(result.summary).toMatchObject({ eventCount: 1, personCount: 1 });
+    expect(result.coverage).toMatchObject({ applicationRecordCount: 2, ambiguousRecordCount: 0 });
+    expect(result.cases[0].history.map(item => item.operator)).toEqual(['申请甲', '申请乙', '窗口人员']);
+  });
+  it('marks same-case applicant/contact matches at other nodes as review-needed without deleting histories or unrelated namesakes', () => {
+    const result = build({ records: [row({ name: '同名人员', applyName: '联系人甲', handlingRecords: [
+      event({ operator: '同名人员', step: '申请' }), event({ operator: '同名人员', step: '受理', action: '回退' }),
+      event({ operator: '联系人甲', step: '审核', operatorId: 'UNKNOWN-USER' }), event({ operator: '窗口甲' }),
+    ] }), row({ applyBh: 'CASE-TWO', name: '另一申请人', handlingRecords: [event({ operator: '同名人员' })] }, { recordKey: 'case-two' })] });
+    expect(result.coverage).toMatchObject({ applicationRecordCount: 1, ambiguousRecordCount: 2 });
+    expect(result.summary).toMatchObject({ caseCount: 2, eventCount: 2, personCount: 2 });
+    expect(result.people.some(person => person.name === '联系人甲')).toBe(false);
+    expect(result.people.find(person => person.name === '同名人员')?.caseCount).toBe(1);
+    expect(result.cases.find(item => item.caseNumber === 'CASE-ONE')?.history).toHaveLength(4);
+  });
+  it('requires affirmative workflow and agency evidence instead of counting all non-application nodes', () => {
+    const result = build({ records: [row({ handlingRecords: [
+      event({ operator: '机构未知', organization: '', operatorId: 'ACCOUNT-ID' }),
+      event({ operator: '非行政机构', organization: '某市某区运营中心' }),
+      event({ operator: '企业人员', organization: '某街道人力资源服务公司' }),
+      event({ operator: '外部用户', organization: '公共就业对外服务系统' }),
+      event({ operator: '未知步骤', step: '状态变化', organization: '某街道办事处' }),
+      event({ operator: '经办甲', organization: '某街道办事处' }),
+      event({ operator: '经办乙', organization: '某公共就业服务中心', step: '公示' }),
+      event({ operator: '经办丙', organization: '某人力资源局', step: '支付' }),
+    ] })] });
+    expect(result.summary).toMatchObject({ personCount: 3, eventCount: 3 });
+    expect(result.coverage.ambiguousRecordCount).toBe(5);
+    expect(result.cases[0].history).toHaveLength(8);
+  });
   it('retains automatic, unattributed and incomplete history without adding it to staff rankings', () => {
     const result = build({ records: [row({ handlingRecordStatus: 'failed', handlingRecords: [event(),
       event({ operator: '系统', action: '自动任务' }), event({ operator: '', handledAt: '2026-12-02' }),
@@ -167,11 +202,51 @@ describe('repeated collection, source aliases and drill filters', () => {
       { startDate: '2026-10-01', endDate: '2026-10-31', dateBasis: '申请日期' }, { startDate: null, endDate: null },
     ] });
   });
+  it('unions earlier task ranges and shared-matter aliases while retaining real gaps and partial intervals', () => {
+    const result = build({ scopes: [scope(SHENZHEN_SYSTEM_ID, SHENZHEN_POST_MATTER, { collectionRanges: [
+      { startDate: '2026-01-01', endDate: '2026-01-31', dateBasis: '申请日期' },
+      { startDate: '2026-03-01', endDate: '2026-03-31', dateBasis: '申请日期', partial: true },
+    ] }), scope(SHENZHEN_SYSTEM_ID, SHENZHEN_INSURANCE_MATTER, { collectionRanges: [
+      { startDate: '2026-04-01', endDate: '2026-04-30', dateBasis: '申请日期' },
+    ] })] });
+    expect(result.coverage.queryRanges).toMatchObject([
+      { startDate: '2026-01-01', endDate: '2026-01-31' },
+      { startDate: '2026-03-01', endDate: '2026-03-31', partial: true },
+      { startDate: '2026-04-01', endDate: '2026-04-30' },
+    ]);
+    expect(result.coverage.queryGaps).toMatchObject([{ startDate: '2026-02-01', endDate: '2026-02-28', dateBasis: '申请日期' }]);
+    expect(result.summary.authorizedMatterCount).toBe(1);
+  });
   it('only emits declared business fields while preserving complete opinions and names', () => {
     const result = build({ records: [row({ password: 'PRIVATE', handlingRecords: [event({ token: 'PRIVATE', response: { secret: 'PRIVATE' },
       opinion: '未经打星的办理意见', operator: '办理人员完整姓名', rawResult: '原始通过' })] })] });
     expect(result.events[0]).toMatchObject({ personName: '办理人员完整姓名', opinion: '未经打星的办理意见' });
     expect(result.cases[0].history[0].rawResult).toBe('原始通过');
     expect(JSON.stringify(result)).not.toContain('PRIVATE');
+  });
+});
+
+describe('actual collection interval normalization', () => {
+  it('merges adjacent full intervals but only resolves the covered part of a partial interval', () => {
+    expect(mergeWindowCollectionRanges([
+      { startDate: '2026-01-01', endDate: '2026-01-31', partial: true },
+      { startDate: '2026-01-05', endDate: '2026-01-10' },
+      { startDate: '2026-01-11', endDate: '2026-01-15' },
+    ])).toEqual([
+      { startDate: '2026-01-01', endDate: '2026-01-04', partial: true },
+      { startDate: '2026-01-05', endDate: '2026-01-15' },
+      { startDate: '2026-01-16', endDate: '2026-01-31', partial: true },
+    ]);
+  });
+  it('never merges dates with differing semantics or pretends malformed dates are known', () => {
+    expect(mergeWindowCollectionRanges([
+      { startDate: '2026-02-01', endDate: '2026-02-28', dateBasis: '申请日期' },
+      { startDate: '2026-02-01', endDate: '2026-02-28', dateBasis: '办理日期' },
+      { startDate: '2026-02-30', endDate: '2026-03-01', dateBasis: '申请日期', partial: true },
+    ])).toEqual([
+      { startDate: '2026-02-01', endDate: '2026-02-28', dateBasis: '申请日期' },
+      { startDate: null, endDate: null, dateBasis: '申请日期', partial: true },
+      { startDate: '2026-02-01', endDate: '2026-02-28', dateBasis: '办理日期' },
+    ]);
   });
 });

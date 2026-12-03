@@ -14,6 +14,8 @@ export interface LicenseGrant {
   allowExport?: boolean;
   allowAutoSync?: boolean;
   allowAutoUpdate?: boolean;
+  /** Independent backend-controlled access; business permissions alone do not expose the dashboard. */
+  allowWindowWorkload?: boolean;
 }
 
 export type LicenseState = 'missing' | 'active' | 'expired' | 'invalid';

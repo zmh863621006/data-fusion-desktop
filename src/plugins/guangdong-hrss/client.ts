@@ -20,7 +20,7 @@ const object = (value: unknown): value is Record<string, unknown> => !!value && 
 const failure = (message: string,reason?:string) => new AppError('REMOTE_REQUEST_FAILED', message, {retryable:false,...(reason?{reason}:{})});
 type CredentialKind='access'|'wgbt'|'training';
 interface CredentialSnapshot {kind:CredentialKind;generation:number;value:string}
-const notReady=(kind:CredentialKind)=>new AppError('SYSTEM_LOGIN_REQUIRED',kind==='training'?'请先在原站打开创业培训补贴查询页面，获取该业务独立会话':kind==='wgbt'?'请先在原站打开一次性扩岗业务，获取该业务独立会话':'请先在原站完成人社登录并打开就业业务',{
+const notReady=(kind:CredentialKind)=>new AppError('SYSTEM_LOGIN_REQUIRED',kind==='training'?'创业培训独立会话尚未准备好，请稍后重试':kind==='wgbt'?'请先在原站打开一次性扩岗业务，获取该业务独立会话':'请先在原站完成人社登录并打开就业业务',{
   reason:kind==='training'?'HRSS_TRAINING_NOT_READY':kind==='wgbt'?'HRSS_WGBT_NOT_READY':'HRSS_EMPLOYMENT_NOT_READY',retryable:false,
 });
 const changed=()=>failure('人社会话已切换，请重新检测或重试本次任务','HRSS_SESSION_CHANGED');
@@ -64,6 +64,7 @@ export class HrssClient {
   private readonly fetcher: HrssFetch;
   private readonly gate: HrssRequestGate;
   private readonly readTrainingCookie?:()=>Promise<string|undefined>;
+  private recoverTrainingSession?: (signal?: AbortSignal) => Promise<boolean>;
   private readonly allowed = new Map([...HRSS_MATTER_DEFINITIONS.flatMap(m=>m.sources.flatMap(s=>[[s.path,s.method],...(s.countPath?[[s.countPath,'GET']]:[])] as [string,string][])),[HRSS_HANDLING_RECORD_PATH,'POST'] as [string,string],[HRSS_EMPLOYMENT_HANDLING_PATH,'POST'] as [string,string]]);
   constructor(options: HrssClientOptions={}) {
     this.now=options.now??Date.now;
@@ -108,13 +109,32 @@ export class HrssClient {
   private expireCredential(snapshot:CredentialSnapshot,reason='HRSS_AUTH_RESPONSE',httpStatus?:number):never {
     this.assertCredential(snapshot);
     if(snapshot.kind==='access')this.clearAccessToken();else if(snapshot.kind==='wgbt')this.clearCookie();else this.clearTrainingCookie();
-    throw new AppError('SESSION_EXPIRED',snapshot.kind==='training'?'创业培训会话已失效，请在原站重新打开该业务':'人社平台会话已失效，请在原站重新登录',{
+    throw new AppError('SESSION_EXPIRED',snapshot.kind==='training'?'创业培训独立会话已失效，请重试以自动准备':'人社平台会话已失效，请在原站重新登录',{
       reason,credentialKind:snapshot.kind,...(httpStatus===401||httpStatus===403?{httpStatus}:{}),retryable:false,
     });
   }
   hasAccessToken(): boolean { return !!this.credential.accessToken; }
   hasCookie(): boolean { return !!this.credential.rawCookie; }
   hasTrainingCookie():boolean {return !!this.credential.trainingCookie;}
+  hasValidatedTrainingSession():boolean {return !this.loginVisible&&!!this.credential.trainingCookie&&!!this.trainingSession&&this.trainingSessionGeneration===this.generations.training;}
+  setTrainingSessionRecovery(recover:(signal?:AbortSignal)=>Promise<boolean>):void {this.recoverTrainingSession=recover;}
+  acceptValidatedTrainingSession(cookie:string,value:HrssTrainingSession):boolean {
+    if(this.loginVisible||!validCredential(cookie)||!value||!/^[A-Za-z0-9_-]{1,64}$/.test(value.organizationId)||!validCredential(value.whereKey)||value.whereKey.length>64||!validCredential(value.csrfToken))return false;
+    const token=cookie.split(';').map(pair=>pair.trim()).find(pair=>pair.startsWith('hz_zxzj='))?.slice(8);
+    if(token!==value.csrfToken)return false;
+    this.acceptTrainingCookie(cookie);
+    this.trainingSession={...value};this.trainingSessionGeneration=this.generations.training;
+    return this.hasValidatedTrainingSession();
+  }
+  scheduleSessionWork<T>(work:(signal:AbortSignal)=>Promise<T>,signal?:AbortSignal):Promise<T> {
+    // Keep the queue lease until hidden-page cleanup finishes, even after the waiting task cancels.
+    return this.gate.execute('/portal/session-bootstrap',async gateSignal=>{
+      const combined=new AbortController();const abort=()=>combined.abort();
+      gateSignal.addEventListener('abort',abort,{once:true});signal?.addEventListener('abort',abort,{once:true});
+      if(gateSignal.aborted||signal?.aborted)combined.abort();
+      try{return await work(combined.signal);}finally{gateSignal.removeEventListener('abort',abort);signal?.removeEventListener('abort',abort);}
+    });
+  }
   hasSession(): boolean { return this.portalVerified||this.hasAccessToken()||this.hasCookie()||!!this.credential.trainingCookie; }
   // Original backend cached credentials for eight hours; that is not evidence of the server's token TTL.
   sessionExpiresAt(): undefined { return undefined; }
@@ -135,26 +155,49 @@ export class HrssClient {
   async requestEmploymentHandlingRecords(params:Record<string,unknown>,signal?:AbortSignal):Promise<HrssListPage> {
     return this.request({id:'street-recognition-history',path:HRSS_EMPLOYMENT_HANDLING_PATH,method:'POST',identity:[]},params,signal);
   }
-  async prepareTrainingSession(signal?:AbortSignal):Promise<HrssTrainingSession> {
+  async prepareTrainingSession(signal?:AbortSignal,forceVerify=false):Promise<HrssTrainingSession> {
+    const generation=this.sessionGeneration;
+    try{return await this.readTrainingSession(signal,forceVerify);}
+    catch(error){
+      if(signal?.aborted||generation!==this.sessionGeneration||this.loginVisible||!this.recoverTrainingSession)throw error;
+      const reason=error instanceof AppError?error.details?.reason:undefined;
+      const recoverable=error instanceof AppError
+        ? (error.code==='SYSTEM_LOGIN_REQUIRED'&&reason==='HRSS_TRAINING_NOT_READY')
+          || (error.code==='SESSION_EXPIRED'&&error.details?.credentialKind==='training')
+          || ['HRSS_TRAINING_PAGE_INVALID','HRSS_TRAINING_SSO_REQUIRED'].includes(String(reason))
+        : error instanceof TypeError || error instanceof Error&&/redirect|net::ERR_FAILED/.test(error.message);
+      if(!recoverable)throw error;
+      this.trainingSession=undefined;this.trainingSessionGeneration=undefined;
+      const restored=await this.recoverTrainingSession(signal);
+      if(signal?.aborted)throw new AppError('TASK_CANCELLED','回流任务已取消');
+      if(generation!==this.sessionGeneration||this.loginVisible)throw changed();
+      if(!restored)throw failure('创业培训独立会话暂未准备好，请稍后重试；门户登录信息已保留','HRSS_TRAINING_SSO_REQUIRED');
+      return this.readTrainingSession(signal);
+    }
+  }
+  private async readTrainingSession(signal?:AbortSignal,forceVerify=false):Promise<HrssTrainingSession> {
     if(signal?.aborted)throw new AppError('TASK_CANCELLED','回流任务已取消');
-    if(!this.credential.trainingCookie && this.readTrainingCookie){const generation=this.generations.training;const value=await this.readTrainingCookie();if(value&&generation===this.generations.training)this.acceptTrainingCookie(value);}
-    const credential=this.captureCredential('training');
-    if(this.trainingSession&&this.trainingSessionGeneration===credential.generation) return this.trainingSession;
+    let readStayedCurrent=true;
+    if(this.readTrainingCookie){const generation=this.generations.training;const value=await this.readTrainingCookie();readStayedCurrent=generation===this.generations.training;if(readStayedCurrent){if(value)this.acceptTrainingCookie(value);else if(this.credential.trainingCookie)this.clearTrainingCookie();}}
+    let credential=this.captureCredential('training');
+    if(!forceVerify&&this.trainingSession&&this.trainingSessionGeneration===credential.generation) return this.trainingSession;
     return this.gate.execute(TRAINING_PAGE,async gateSignal=>{
       this.assertCredential(credential);
-      const response=await this.fetcher(new URL(TRAINING_PAGE,HRSS_ORIGIN).href,{method:'GET',headers:{Cookie:credential.value,Accept:'text/html'},redirect:'error',signal:gateSignal});
+      const response=await this.fetcher(new URL(TRAINING_PAGE,HRSS_ORIGIN).href,{method:'GET',headers:{Cookie:credential.value,Accept:'text/html'},redirect:'manual',signal:gateSignal});
       this.assertCredential(credential);
       checkHttpTimeout(response);
       if(response.status===401||response.status===403)this.expireCredential(credential,'HRSS_AUTH_HTTP',response.status);
+      if(response.status===0||response.status>=300&&response.status<400)throw failure('创业培训独立会话需要重新准备','HRSS_TRAINING_SSO_REQUIRED');
       if(!response.ok) throw failure(`创业培训查询页面读取失败（HTTP ${response.status}）`);
       const html=await response.text();this.assertCredential(credential);const $=load(html);
       const organizationId=$('form[name="editform"] input[name="BAE001"]').attr('value')??'';
       const scripts=$('script:not([src])').map((_index,node)=>$(node).text()).get().join('\n');
       const whereKey=/\bWHEREKEY\s*=\s*["']([^"'\r\n]+)["']/.exec(scripts)?.[1]??'';
       const header=/\bheadtoken\s*=\s*["']([^"'\r\n]+)["']/.exec(scripts)?.[1];
+      if(this.readTrainingCookie&&readStayedCurrent){const value=await this.readTrainingCookie();this.assertCredential(credential);if(value&&value!==credential.value){this.acceptTrainingCookie(value);credential=this.captureCredential('training');}}
       const csrfToken=credential.value.split(';').map(pair=>pair.trim()).find(pair=>pair.startsWith('hz_zxzj='))?.slice(8)??'';
       if(!/^[A-Za-z0-9_-]{1,64}$/.test(organizationId) || !whereKey || whereKey.length>64 || header!=='hz_zxzj' || !validCredential(csrfToken)) {
-        throw failure('创业培训查询页面信息不完整，请在原站重新打开该业务','HRSS_TRAINING_PAGE_INVALID');
+        throw failure('创业培训查询页面信息尚未准备好，请稍后重试','HRSS_TRAINING_PAGE_INVALID');
       }
       if(gateSignal.aborted) throw new AppError('TASK_CANCELLED','回流任务已取消');
       this.assertCredential(credential);this.trainingSessionGeneration=credential.generation;this.trainingSession={organizationId,whereKey,csrfToken};return this.trainingSession;
@@ -242,13 +285,13 @@ export class HrssClient {
     const generation=this.sessionGeneration;
     const credentialGenerations={...this.generations};
     const current=()=>{if(this.loginVisible||generation!==this.sessionGeneration)throw changed();};
-    return this.gate.execute(HRSS_PORTAL_SESSION_PATH,async gateSignal=>{
+    return this.runPortalCheck(async gateSignal=>{
       current();
       const response=await this.fetcher(HRSS_ORIGIN+HRSS_PORTAL_SESSION_PATH,{
         method:'POST',headers:{Accept:'application/json','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},
         body:'',redirect:'error',signal:gateSignal,
       });
-      current();checkHttpTimeout(response);
+      current();if(gateSignal.aborted)throw new AppError('TASK_CANCELLED','登录检测已取消');checkHttpTimeout(response);
       const expired=():never=>{
         // Background SSO can establish a new business login while this portal check is in flight.
         if((Object.keys(credentialGenerations) as CredentialKind[]).some(kind=>credentialGenerations[kind]!==this.generations[kind]))throw changed();
@@ -270,5 +313,25 @@ export class HrssClient {
       this.portalVerified=true;
       return {displayName:'广东人社门户会话'};
     },signal);
+  }
+
+  /** The portal's 10-second network budget starts when its shared-queue turn starts, not behind a long list read. */
+  private async runPortalCheck<T>(work:(signal:AbortSignal)=>Promise<T>,callerSignal:AbortSignal):Promise<T> {
+    if(callerSignal.aborted)throw new AppError('TASK_CANCELLED','登录检测已取消');
+    const cancellation=new AbortController();
+    // SessionRecovery supplies an automatic deadline; it must not expire a queued probe. Explicit cancellation remains immediate.
+    const onCallerAbort=()=>{if(callerSignal.reason?.name!=='TimeoutError')cancellation.abort(callerSignal.reason);};
+    callerSignal.addEventListener('abort',onCallerAbort,{once:true});
+    try{return await this.gate.execute(HRSS_PORTAL_SESSION_PATH,async gateSignal=>{
+      const active=new AbortController();let timer:ReturnType<typeof setTimeout>,onAbort:()=>void;
+      const interruption=new Promise<never>((_resolve,reject)=>{
+        const stop=(error:AppError)=>{reject(error);active.abort(error);};
+        onAbort=()=>stop(new AppError('TASK_CANCELLED','登录检测已取消'));
+        gateSignal.addEventListener('abort',onAbort,{once:true});
+        timer=setTimeout(()=>stop(failure('人社门户登录校验暂时超时，已保留会话','HRSS_PORTAL_SESSION_UNVERIFIED')),10_000);
+      });
+      try{return await Promise.race([work(active.signal),interruption]);}
+      finally{clearTimeout(timer!);gateSignal.removeEventListener('abort',onAbort!);}
+    },cancellation.signal);}finally{callerSignal.removeEventListener('abort',onCallerAbort);}
   }
 }

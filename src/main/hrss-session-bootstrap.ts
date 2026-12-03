@@ -1,12 +1,16 @@
 import { BrowserWindow, session, type Session } from 'electron';
 import { HRSS_HOME_URL, HRSS_ORIGIN, HRSS_PARTITION } from '../plugins/guangdong-hrss/catalog';
 import { setTimeout as schedule, clearTimeout as unschedule } from 'node:timers';
+import { AppError } from '../core/errors/app-error';
 
 export type HrssSessionKind = 'access' | 'wgbt' | 'training';
 interface Entry { kind: HrssSessionKind; url?: string; menuId?: string }
 interface BootstrapOptions {
   hasCredential(kind: HrssSessionKind): boolean;
   acceptCookie(kind: 'wgbt' | 'training', value: string): void;
+  acceptTrainingSession?(cookie: string, value: { organizationId: string; whereKey: string; csrfToken: string }): boolean;
+  /** Native SSO pages share the same serial source queue as API reads. */
+  scheduleSessionWork?<T>(operation: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T>;
 }
 const trafficGuards = new WeakMap<Session, { active: Set<number>; stopped: Set<number> }>();
 function trafficGuard() {
@@ -114,6 +118,35 @@ export function hrssPortalEntryScript(open?: Pick<Entry, 'kind' | 'menuId'>): st
   })()`;
 }
 
+/** Read only the genuine query frame after SSO, never the portal shell or a login/intermediate document. */
+export function hrssTrainingSessionScript(): string {
+  return `(() => {
+    const seen = new Set();
+    const visit = (view, depth) => {
+      if (depth > 4 || seen.size >= 40 || seen.has(view)) return null;
+      seen.add(view);
+      try {
+        if (view.location.origin !== ${JSON.stringify(HRSS_ORIGIN)}) return null;
+        if (view.location.pathname === '/ZXZJ/jycyzjgl/web/cypxbt/cxjd/cxjd.do') {
+          const doc = view.document;
+          const organizationId = doc.querySelector('form[name="editform"] input[name="BAE001"]')?.value || '';
+          const script = Array.from(doc.querySelectorAll('script:not([src])')).map(node => node.textContent || '').join('\\n');
+          const whereKey = /\\bWHEREKEY\\s*=\\s*["']([^"'\\r\\n]+)["']/.exec(script)?.[1] || '';
+          const header = /\\bheadtoken\\s*=\\s*["']([^"'\\r\\n]+)["']/.exec(script)?.[1];
+          if (/^[A-Za-z0-9_-]{1,64}$/.test(organizationId) && whereKey && whereKey.length <= 64 && header === 'hz_zxzj') {
+            return { sourceUrl: view.location.href, organizationId, whereKey };
+          }
+        }
+        for (const frame of Array.from(view.document.querySelectorAll('iframe')).slice(0, 20)) {
+          const found = visit(frame.contentWindow, depth + 1); if (found) return found;
+        }
+      } catch { /* Cross-origin and still-loading frames provide no session proof. */ }
+      return null;
+    };
+    return visit(window, 0);
+  })()`;
+}
+
 /** Bounded, serial SSO page initialization. It never navigates or focuses the visible source tab. */
 export class HrssSessionBootstrap {
   private generation = 0;
@@ -135,6 +168,39 @@ export class HrssSessionBootstrap {
     this.pending = this.run(generation).catch(() => {
       if (this.generation === generation) console.warn('人社子系统会话初始化暂未完成', { systemId: 'guangdong-hrss', reason: 'HRSS_BOOTSTRAP_FAILED' });
     }).finally(() => { if (this.generation === generation) this.pending = undefined; });
+  }
+
+  /** At most one recovery run per caller; concurrent preparation reuses an existing run. */
+  async ensureTrainingSession(signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) throw new AppError('TASK_CANCELLED', '回流任务已取消');
+    const generation = this.generation;
+    if (this.options.hasCredential('training')) return true;
+    if (this.pending) await this.waitFor(this.pending, signal);
+    if (generation !== this.generation || signal?.aborted) return false;
+    if (this.options.hasCredential('training')) return true;
+    // Recheck pending after awaiting: another task may already have installed the recovery run.
+    if (!this.pending) {
+      const pending = this.run(generation, 'training', signal).catch(() => {
+        if (this.generation === generation && !signal?.aborted) console.warn('人社子系统会话初始化暂未完成', {
+          systemId: 'guangdong-hrss', reason: 'HRSS_BOOTSTRAP_FAILED', credentialKind: 'training',
+        });
+      }).finally(() => { if (this.pending === pending) this.pending = undefined; });
+      this.pending = pending;
+    }
+    await this.waitFor(this.pending, signal);
+    return generation === this.generation && !signal?.aborted && this.options.hasCredential('training');
+  }
+
+  private async waitFor(work: Promise<void>, signal?: AbortSignal): Promise<void> {
+    if (!signal) return work;
+    if (signal.aborted) throw new AppError('TASK_CANCELLED', '回流任务已取消');
+    let cancel: () => void;
+    const interrupted = new Promise<never>((_resolve, reject) => { cancel = () => reject(new AppError('TASK_CANCELLED', '回流任务已取消')); signal.addEventListener('abort', cancel, { once: true }); });
+    try { await Promise.race([work, interrupted]); } finally { signal.removeEventListener('abort', cancel!); }
+  }
+
+  private exclusive<T>(work: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    return this.options.scheduleSessionWork ? this.options.scheduleSessionWork(work, signal) : work(signal ?? new AbortController().signal);
   }
 
   async cancel(): Promise<void> {
@@ -187,28 +253,35 @@ export class HrssSessionBootstrap {
     return window;
   }
 
-  private async until<T>(window: BrowserWindow, generation: number, check: () => Promise<T | undefined>, timeoutMs = 15_000): Promise<T | undefined> {
+  private async until<T>(window: BrowserWindow, generation: number, check: () => Promise<T | undefined>, timeoutMs = 15_000, signal?: AbortSignal): Promise<T | undefined> {
     const end = Date.now() + timeoutMs;
-    while (Date.now() < end && this.generation === generation && !window.isDestroyed()) {
+    while (Date.now() < end && this.generation === generation && !signal?.aborted && !window.isDestroyed()) {
       let timer: ReturnType<typeof schedule> | undefined;
+      let onAbort: (()=>void) | undefined;
       try {
-        const result = await Promise.race([check(), new Promise<undefined>(resolve => { timer = schedule(() => resolve(undefined), end - Date.now()); })]);
+        const result = await Promise.race([check(), new Promise<undefined>(resolve => {
+          timer = schedule(() => resolve(undefined), end - Date.now());
+          onAbort = () => resolve(undefined);signal?.addEventListener('abort',onAbort,{once:true});
+        })]);
         if (result !== undefined) return result;
       } catch { /* Page may still be navigating. */ }
-      finally { if (timer) unschedule(timer); }
+      finally { if (timer) unschedule(timer);if(onAbort)signal?.removeEventListener('abort',onAbort); }
+      if(signal?.aborted)break;
       await new Promise(resolve => setTimeout(resolve, 250));
     }
   }
 
-  private async run(generation: number): Promise<void> {
-    const portal = this.create();
+  private async run(generation: number, onlyKind?: HrssSessionKind, signal?: AbortSignal): Promise<void> {
     let entries: Entry[] = [];
-    try {
+    await this.exclusive(async stageSignal => {
+      if (this.generation !== generation || stageSignal.aborted) return;
+      const portal = this.create();
+      try {
       void portal.loadURL(HRSS_HOME_URL).catch(() => {});
       const values = await this.until(portal, generation, async () => {
         const result: unknown = await portal.webContents.executeJavaScript(hrssPortalEntryScript());
         return Array.isArray(result) ? result : undefined;
-      });
+      }, 15_000, stageSignal);
       if (this.generation !== generation) return;
       if (!values) {
         this.attempted = false;
@@ -226,16 +299,20 @@ export class HrssSessionBootstrap {
           entries.push({ kind: value.kind, menuId: value.menuId });
         }
       }
-    } finally { await this.destroy(portal); }
+      } finally { await this.destroy(portal); }
+    }, signal);
     // Common Access-Token must not wait behind an unauthorized independent WGBT module.
     // A second real query entry is a bounded fallback when the first common module is unavailable.
     const priority:Record<HrssSessionKind,number>={access:0,training:1,wgbt:2};
     entries.sort((a,b)=>priority[a.kind]-priority[b.kind]);
     for (const entry of entries.slice(0, 4)) {
-      if (this.generation !== generation) return;
+      if (this.generation !== generation || signal?.aborted) return;
+      if (onlyKind && entry.kind !== onlyKind) continue;
       if (this.options.hasCredential(entry.kind)) continue;
-      const source = this.create();
-      try {
+      await this.exclusive(async stageSignal => {
+        if (this.generation !== generation || stageSignal.aborted || this.options.hasCredential(entry.kind)) return;
+        const source = this.create();
+        try {
         void source.loadURL(entry.url ?? HRSS_HOME_URL).catch(() => {});
         let opened = !entry.menuId;
         const ready = await this.until(source, generation, async () => {
@@ -247,25 +324,26 @@ export class HrssSessionBootstrap {
           // WGBT is acquired from an actual successful source API observation;
           // ordinary portal cookies alone cannot initialize that independent session.
           if (entry.kind !== 'training' || source.webContents.isLoadingMainFrame()) return;
-          const current = entry.menuId
-            ? await source.webContents.executeJavaScript(`Array.from(document.querySelectorAll('iframe')).map(frame => frame.src).find(value => {
-              try { const url = new URL(value); return url.origin === ${JSON.stringify(HRSS_ORIGIN)} && url.pathname.startsWith(${JSON.stringify(entry.kind === 'training' ? '/ZXZJ/' : '/WGBT/')}); } catch { return false; }
-            })`) : source.webContents.getURL();
-          if (entryKind(current) !== entry.kind) return;
-          const cookies = await session.fromPartition(HRSS_PARTITION).cookies.get({ url: current });
-          if (this.generation !== generation || source.isDestroyed()) return;
+          const page = await source.webContents.executeJavaScript(hrssTrainingSessionScript());
+          if (!page || typeof page.sourceUrl !== 'string' || entryKind(page.sourceUrl) !== 'training') return;
+          const cookies = (await session.fromPartition(HRSS_PARTITION).cookies.get({ url: page.sourceUrl })).sort((a,b)=>(b.path?.length??0)-(a.path?.length??0));
+          if (this.generation !== generation || stageSignal.aborted || source.isDestroyed()) return;
           // Read only cookies the browser would send to this actual source entry.
-          if (entry.kind === 'training' && !cookies.some(cookie => cookie.name === 'hz_zxzj')) return;
-          if (cookies.length) this.options.acceptCookie(entry.kind, cookies.map(cookie => `${cookie.name}=${cookie.value}`).join('; '));
+          const csrfToken = cookies.find(cookie => cookie.name === 'hz_zxzj')?.value;
+          if (!csrfToken) return;
+          const cookie = cookies.map(cookie => `${cookie.name}=${cookie.value}`).join('; ');
+          if (this.options.acceptTrainingSession) this.options.acceptTrainingSession(cookie, { organizationId: page.organizationId, whereKey: page.whereKey, csrfToken });
+          else this.options.acceptCookie('training', cookie);
           return this.options.hasCredential(entry.kind) ? true : undefined;
-        });
-        if (!ready && this.generation === generation) {
+        }, 15_000, stageSignal);
+        if (!ready && this.generation === generation && !stageSignal.aborted) {
           this.attempted = false;
           console.warn('人社子系统会话初始化暂未完成', {
             systemId: 'guangdong-hrss', reason: 'HRSS_BOOTSTRAP_NOT_READY', credentialKind: entry.kind,
           });
         }
-      } finally { await this.destroy(source); }
+        } finally { await this.destroy(source); }
+      }, signal);
     }
   }
 }

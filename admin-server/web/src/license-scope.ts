@@ -4,11 +4,13 @@ export type LicenseScopeSnapshot = {
   allowedSystems: string[];
   allowedTools: string[];
   allowedMatters: Record<string, string[]> | null;
+  allowWindowWorkload?: boolean;
 };
 export type LicenseScopeValues = {
   allowedSystems: string[];
   allowedTools: string[];
   allowedMatters: Record<string, string[]>;
+  allowWindowWorkload?: boolean;
 };
 export const emptyScope: LicenseScopeValues = { allowedSystems: [], allowedTools: [], allowedMatters: {} };
 
@@ -36,6 +38,7 @@ export function licenseScopeSnapshot(license: LicenseRecord): LicenseScopeSnapsh
       allowedSystems: systems === null ? [] : arrayValue(systems),
       allowedTools: tools === null ? [] : arrayValue(tools),
       allowedMatters: matters === null ? null : Object.fromEntries(Object.entries(matters).filter(([, ids]) => ids !== null).map(([systemId, ids]) => [systemId, arrayValue(ids)])),
+      allowWindowWorkload: license.allow_window_workload === 1,
     };
   } catch { throw new Error('现有授权数据异常，请联系管理员核查后再调整'); }
 }
@@ -48,6 +51,7 @@ export function scopeEditorValues(scope: LicenseScopeSnapshot, matters: Bootstra
   return {
     allowedSystems: [...scope.allowedSystems],
     allowedTools: [...scope.allowedTools],
+    allowWindowWorkload: scope.allowWindowWorkload === true,
     allowedMatters: Object.fromEntries(scope.allowedSystems.map(systemId => [systemId,
       scope.allowedMatters && Object.hasOwn(scope.allowedMatters, systemId)
         ? [...scope.allowedMatters[systemId]]
@@ -127,6 +131,7 @@ export function scopeUpdatePayload(values: LicenseScopeValues, expectedScope: Li
     allowedSystems,
     allowedTools: [...new Set(values.allowedTools ?? [])],
     allowedMatters: Object.fromEntries(allowedSystems.map(systemId => [systemId, [...new Set(values.allowedMatters?.[systemId] ?? [])]])),
+    allowWindowWorkload: values.allowWindowWorkload === true,
     expectedScope,
   };
 }

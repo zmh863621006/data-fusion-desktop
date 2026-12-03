@@ -59,7 +59,7 @@ export function LicenseScopeEditor({ license, data, onClose, onSaved }: {
     onCancel={() => { if (!saving && !refreshing) onClose(); }} onOk={() => void save()} okText="保存授权范围" cancelText="取消" confirmLoading={saving}
     okButtonProps={{ disabled: Boolean(initial.error) || conflicted || refreshing }} cancelButtonProps={{ disabled: saving || refreshing }}>
     <Space direction="vertical" size={16} className="license-scope-content">
-      <div className="license-scope-summary"><Typography.Text strong>{license.customer_name}</Typography.Text><Typography.Paragraph type="secondary">仅调整系统、工具和业务事项，保留原有效期、设备绑定、最大设备数及其他功能权限。</Typography.Paragraph></div>
+      <div className="license-scope-summary"><Typography.Text strong>{license.customer_name}</Typography.Text><Typography.Paragraph type="secondary">调整系统、工具、业务事项及窗口看板权限，保留原有效期、设备绑定、最大设备数及其他功能权限。</Typography.Paragraph></div>
       <Alert type="info" showIcon message="影响此授权绑定的全部设备" description={<>
         {license.mode === 'offline' ? '离线授权保存后，需补发许可证并由用户重新导入；已交付的旧文件不会远程失效。' : '在线授权将在客户端下次在线校验后生效，无需重新激活。'}
         <details className="license-bound-devices">

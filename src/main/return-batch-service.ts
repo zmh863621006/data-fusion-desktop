@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { AppError } from '../core/errors/app-error';
+import { taskHasGaps } from '../core/tasks/outcome';
+import { requireAuthenticatedSession } from '../core/session/require-authenticated';
 import { parseIdentifier, parseQueryContext } from '../core/ipc/validation';
 import type { LicenseGrant } from '../core/license/types';
 import type { BusinessSystemPlugin } from '../core/plugins/types';
@@ -82,7 +84,7 @@ export class ReturnBatchService {
       for (const plan of plans) if (active.some(task=>task.matterId===plan.matterId && (task.details?.returnFingerprint===plan.key
         || object(task.details?.returnContext) && object(task.details.returnContext.filters) && returnTaskFingerprint(systemId,plan.matterId,task.details.returnContext.filters)===plan.key))) problems.push(`${plan.name}：相同条件的任务已在队列中`);
       if (problems.length) throw invalid(problems.join('\n'));
-      if ((await plugin.getSessionState()).status!=='authenticated') throw new AppError('SYSTEM_LOGIN_REQUIRED','请先登录该业务系统后再批量回流');
+      requireAuthenticatedSession(await plugin.getSessionState());
       this.dependencies.tasks().resumeSystem(systemId);
       const batchId=randomUUID();
       const created=await this.dependencies.tasks().enqueueBatch(plans.map((plan,index)=>({
@@ -132,7 +134,7 @@ export class ReturnBatchService {
     const id=parseIdentifier(taskInput,'任务标识');
     return this.serialized(async()=>{
       const original=await this.dependencies.storedTask?.(id);
-      if(!original||original.type!=='data-return'||!['failed','cancelled'].includes(original.status)
+      if(!original||original.type!=='data-return'||(!['failed','cancelled'].includes(original.status)&&!taskHasGaps(original))
         ||!original.systemId||!original.matterId||original.systemId==='shenzhen-one-window')throw invalid('该任务不能从此入口继续，请使用对应业务工作区');
       const {systemId,matterId}=original;
       await this.dependencies.requireLicense(systemId,matterId);
@@ -140,7 +142,7 @@ export class ReturnBatchService {
       if(!plugin||!matter||matter.executionMode!=='one-click-return')throw invalid('原业务事项暂不支持继续回流');
       assertMatterQueryAvailable(matter);
       const query=parseQueryContext(original.details?.returnContext);validateFilters(matter.querySchema,query.filters);
-      if((await plugin.getSessionState()).status!=='authenticated')throw new AppError('SYSTEM_LOGIN_REQUIRED','请先重新登录该业务系统后继续');
+      requireAuthenticatedSession(await plugin.getSessionState());
       const key=returnTaskFingerprint(systemId,matterId,query.filters);
       if(this.dependencies.tasks().list().some(t=>t.type==='data-return'&&t.systemId===systemId&&t.matterId===matterId&&['queued','running'].includes(t.status)
         &&t.details?.returnFingerprint===key))throw invalid('相同条件的任务已在队列中');
@@ -173,8 +175,8 @@ export class ReturnBatchService {
   }
 
   async retryFailed(systemId:unknown,batchId:unknown):Promise<ReturnBatchCreated> {
-    const batch=await this.get(systemId,batchId),failed=batch.tasks.filter(task=>task.status==='failed');
-    if (!failed.length) throw invalid('当前任务组没有失败事项');
+    const batch=await this.get(systemId,batchId),failed=batch.tasks.filter(task=>task.status==='failed'||taskHasGaps(task));
+    if (!failed.length) throw invalid('当前任务组没有需要补充的事项');
     const filtersByMatter:Record<string,Record<string,unknown>>={};
     let startDate:string|undefined,endDate:string|undefined;
     for (const task of failed) {

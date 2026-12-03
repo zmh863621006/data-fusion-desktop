@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { buildWindowWorkload, type WindowWorkloadInput } from '../../core/hrss/window-workload';
-import { WindowWorkloadPage, WindowWorkloadPersonDetails, defaultWindowWorkloadFilters, isWindowWorkloadAccessError, type WindowWorkloadViewData } from './WindowWorkloadPage';
+import { WindowWorkloadPage, WindowWorkloadPeopleTable, WindowWorkloadPersonDetails, defaultWindowWorkloadFilters, isWindowWorkloadAccessError, windowWorkloadPeoplePage, type WindowWorkloadViewData } from './WindowWorkloadPage';
 
 const now = Date.parse('2026-12-03T03:00:00Z');
 const filters = { startDate: '2026-12-01', endDate: '2026-12-03' };
@@ -87,5 +87,44 @@ describe('window personnel dashboard presentation', () => {
       expect(isWindowWorkloadAccessError(error)).toBe(true);
     }
     for (const error of [new Error('本地数据库暂时繁忙'), new Error('NETWORK_ERROR'), new Error('读取统计超时')]) expect(isWindowWorkloadAccessError(error)).toBe(false);
+  });
+  it('paginates the personnel summary at 20 rows without slicing aggregate data', () => {
+    const base = collected(), template = base.people[0];
+    const people = Array.from({ length: 55 }, (_, index) => ({ ...template, key: `person-${index}`, name: `测试人员${String(index + 1).padStart(2, '0')}` }));
+    const html = renderToStaticMarkup(<WindowWorkloadPeopleTable people={people} hasEvidence onOpenPerson={() => {}} />);
+    expect((html.match(/<th scope="row">/g) ?? [])).toHaveLength(20);
+    expect(html).toContain('测试人员20'); expect(html).not.toContain('测试人员21');
+    expect(html).toContain('共 55 人'); expect(html).toContain('人员表每页条数');
+    for (const size of [20, 50, 100]) expect(html).toContain(`value="${size}"`);
+    const last = windowWorkloadPeoplePage(people, 3, 20);
+    expect(last).toMatchObject({ total: 55, pageCount: 3, page: 3, start: 41, end: 55 });
+    expect(last.rows).toHaveLength(15);
+    expect(windowWorkloadPeoplePage(people, 99, 50)).toMatchObject({ page: 2, start: 51, end: 55 });
+    expect(windowWorkloadPeoplePage(people, 1, 100).rows).toHaveLength(55);
+    expect(windowWorkloadPeoplePage(people, 1, 20, '测试人员55')).toMatchObject({ total: 1, pageCount: 1 });
+    expect(people).toHaveLength(55);
+    const data = { ...base, people, summary: { ...base.summary, personCount: people.length } };
+    const full = renderToStaticMarkup(<WindowWorkloadPage load={async () => data} initialData={data} />);
+    expect(full).toContain('<strong>55<small>人</small>');
+    expect((full.match(/class="ww-rank"/g) ?? [])).toHaveLength(8);
+  });
+  it('shows the largest business contributions before taking the first eight chart rows', () => {
+    const base = collected();
+    const data = { ...base, matters: Array.from({ length: 10 }, (_, index) => ({ ...base.matters[0], key: `matter-${index}`, name: `事项${index}`, eventCount: index + 1 })) };
+    const html = renderToStaticMarkup(<WindowWorkloadPage load={async () => data} initialData={data} />);
+    const chart = html.slice(html.indexOf('ww-distribution-bars'));
+    expect(chart.indexOf('title="事项9"')).toBeLessThan(chart.indexOf('title="事项8"'));
+    expect(chart).toContain('title="事项9"'); expect(chart).not.toContain('title="事项0"');
+  });
+  it('shows understated role review and real collection gaps rather than claiming annual coverage from the latest task', () => {
+    const data = collected();
+    data.coverage.ambiguousRecordCount = 2;
+    data.coverage.queryRanges = [{ systemId: scope.systemId, matterId: scope.matterId, matterName: scope.matterName,
+      startDate: '2026-01-01', endDate: '2026-01-31', partial: true }];
+    data.coverage.queryGaps = [{ systemId: scope.systemId, matterId: scope.matterId, matterName: scope.matterName,
+      startDate: '2026-02-01', endDate: '2026-02-28' }];
+    const html = renderToStaticMarkup(<WindowWorkloadPage load={async () => data} initialData={data} />);
+    for (const label of ['两系统办件对比', '工作人员办理次数', '人员身份待核对', '原始办理过程仍保留', '有缺项', '区间空档', '2026-02-28']) expect(html).toContain(label);
+    expect(html).not.toContain('role="alert"');
   });
 });

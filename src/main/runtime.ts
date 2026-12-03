@@ -19,6 +19,7 @@ import { createFoodDrugPlugin } from '../plugins/guangdong-food-drug';
 import { FOOD_DRUG_SYSTEM_ID, FOOD_DRUG_SYSTEM_NAME, FOOD_DRUG_VERSION } from '../plugins/guangdong-food-drug/catalog';
 import { buildHrssDashboard } from '../core/hrss/dashboard';
 import { isHrssHumanResourcesMatter } from '../core/hrss/matter-scopes';
+import { requireAuthenticatedSession } from '../core/session/require-authenticated';
 import { hrssStreetSubsidyBusType } from '../core/hrss/handling-records';
 import { canonicalHrssSubsidyRows } from '../core/hrss/subsidy-identity';
 import { WindowWorkloadService, windowWorkloadPermissionKey } from './window-workload-service';
@@ -824,7 +825,7 @@ export class AppRuntime {
     if (!plugin || !matter || !this.syncEngine || !this.platformStore) throw new Error('数据回流模块未就绪');
     assertMatterQueryAvailable(matter);
     if (matter.executionMode !== 'one-click-return' || !matter.createDefaultContext) throw new Error('该业务事项不支持一键回流');
-    if ((await plugin.getSessionState()).status !== 'authenticated') throw new Error('请先登录该业务系统');
+    requireAuthenticatedSession(await plugin.getSessionState());
     await plugin.auth.getSessionForRequest();
 
     if (systemId !== 'guangdong-hrss') context.report({ current: 1, total: 4, message: '正在从业务系统提取数据' });
@@ -844,8 +845,10 @@ export class AppRuntime {
       try {
         await this.requireLicense(systemId, matterId);
         if (context.signal.aborted) throw new Error('任务已取消');
-        if ((await plugin.getSessionState()).status !== 'authenticated') throw new Error('请先登录该业务系统');
+        requireAuthenticatedSession(await plugin.getSessionState());
         await plugin.auth.getSessionForRequest();
+        if (context.signal.aborted) throw new Error('任务已取消');
+        await matter.prepareQuery?.({ ...queryContext, signal: context.signal });
         if (context.signal.aborted) throw new Error('任务已取消');
         await bindCheckpoint();
         context.report({ current: 1, total: 4, message: '正在从业务系统提取数据' });
@@ -858,7 +861,11 @@ export class AppRuntime {
         await checkpoint?.assertCurrent();
         const skippedRequests = Number.isSafeInteger(result.skippedRequestCount) && result.skippedRequestCount! > 0
           ? result.skippedRequestCount! : 0;
-        const outcome = skippedRequests ? { skippedRequests } : {};
+        const skippedRecords = Number.isSafeInteger(result.skippedRecordCount) && result.skippedRecordCount! > 0
+          ? result.skippedRecordCount! : 0;
+        const partial = skippedRequests > 0 || skippedRecords > 0 || Boolean(result.collectionRanges?.some(range => range.partial));
+        const outcome = { ...(skippedRequests ? { skippedRequests } : {}), ...(skippedRecords ? { skippedRecords } : {}),
+          ...(partial ? { partial: true } : {}), ...(result.collectionRanges ? { collectionRanges: result.collectionRanges } : {}) };
         await this.requireLicense(systemId, matterId);
         const summary = await this.platformStore.transaction(async () => {
           if (context.signal.aborted) throw new Error('任务已取消');
@@ -867,7 +874,7 @@ export class AppRuntime {
             ? canonicalHrssSubsidyRows(result.rows, await this.platformStore!.recordsForExport({ systemId, matterId })) : result.rows;
           const summary = await this.syncEngine!.preview(systemId, matterId, matter.uniqueKey, rows);
           context.report({ current: 0, total: summary.total, ...outcome,
-            message: skippedRequests ? '部分请求超时已跳过，正在保存已获取的数据' : '全部列表获取完成，正在保存成功批次' });
+            message: partial ? '正在保存已获取的数据，少量缺项已跳过' : '正在保存回流数据' });
           await this.syncEngine!.commit(systemId, matterId, summary);
           await this.platformStore!.replaceTaskOutput(context.taskId, systemId, matterId,
             summary.changes.map(change => ({ recordKey: change.key, data: change.current })));
@@ -876,14 +883,14 @@ export class AppRuntime {
           return summary;
         });
         void this.returnUploads?.flush();
-        await checkpoint?.clear();
-        let completion = queryCompletionMessage ?? `${skippedRequests ? '回流结束' : '列表回流完成'}，共 ${summary.total} 条`;
-        if (skippedRequests && !completion.includes('结果含缺项')) {
-          completion += `；超时请求已尝试5次后跳过 ${skippedRequests} 项，结果含缺项`;
+        if (!partial) await checkpoint?.clear();
+        let completion = queryCompletionMessage ?? `回流完成，已保存 ${summary.total} 条`;
+        if (partial && !/缺项|跳过/.test(completion)) {
+          completion += `；有缺项已跳过，成功获取的数据已保留`;
         }
         context.report({ current: summary.total, total: summary.total, ...outcome, message: completion });
         return { total: summary.total, inserted: summary.inserted, updated: summary.updated, unchanged: summary.unchanged,
-          ...(skippedRequests ? { skippedRequests, partial: true } : {}) };
+          ...outcome };
       } finally { release(); }
     }
     await bindCheckpoint();

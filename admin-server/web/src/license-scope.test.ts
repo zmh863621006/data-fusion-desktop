@@ -48,7 +48,7 @@ describe('license scope editor', () => {
     const values = scopeEditorValues(snapshot, matters);
     values.allowedSystems.push('system-b');
     values.allowedMatters['system-a'].push('matter-disabled');
-    expect(snapshot).toEqual({ allowedSystems: ['system-a'], allowedTools: ['tool-a'], allowedMatters: { 'system-a': ['matter-a'] } });
+    expect(snapshot).toEqual({ allowedSystems: ['system-a'], allowedTools: ['tool-a'], allowedMatters: { 'system-a': ['matter-a'] }, allowWindowWorkload: false });
     expect(values.allowedMatters['system-b']).toBeUndefined();
   });
 
@@ -86,8 +86,8 @@ describe('license scope editor', () => {
     const expectedScope = licenseScopeSnapshot(license);
     const values = { allowedSystems: ['system-b', 'system-b'], allowedTools: ['tool-a'], allowedMatters: { 'system-a': ['matter-a'] } };
     const payload = scopeUpdatePayload(values, expectedScope);
-    expect(payload).toEqual({ allowedSystems: ['system-b'], allowedTools: ['tool-a'], allowedMatters: { 'system-b': [] }, expectedScope });
-    expect(Object.keys(payload)).toEqual(['allowedSystems', 'allowedTools', 'allowedMatters', 'expectedScope']);
+    expect(payload).toEqual({ allowedSystems: ['system-b'], allowedTools: ['tool-a'], allowedMatters: { 'system-b': [] }, allowWindowWorkload: false, expectedScope });
+    expect(Object.keys(payload)).toEqual(['allowedSystems', 'allowedTools', 'allowedMatters', 'allowWindowWorkload', 'expectedScope']);
   });
 
   it('supports a tool-only scope without stale business matter keys', () => {

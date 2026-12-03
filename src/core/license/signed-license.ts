@@ -36,6 +36,7 @@ function parseGrant(value: unknown): LicenseGrant {
   if (value.allowExport !== undefined && typeof value.allowExport !== 'boolean') throw new Error('授权内容无效');
   if (value.allowAutoSync !== undefined && typeof value.allowAutoSync !== 'boolean') throw new Error('授权内容无效');
   if (value.allowAutoUpdate !== undefined && typeof value.allowAutoUpdate !== 'boolean') throw new Error('授权内容无效');
+  if (value.allowWindowWorkload !== undefined && typeof value.allowWindowWorkload !== 'boolean') throw new Error('授权看板权限无效');
   if (value.activationMode !== undefined && value.activationMode !== 'online' && value.activationMode !== 'offline') throw new Error('授权激活模式无效');
   if (value.customerId !== undefined && (typeof value.customerId !== 'string' || value.customerId.length > 128)) throw new Error('授权客户标识无效');
   if (value.customerName !== undefined && (typeof value.customerName !== 'string' || value.customerName.length > 200)) {

@@ -3,6 +3,7 @@ import { DEFAULT_APP_SETTINGS, type AppSettings, type SettingsStore } from '../s
 import type { RuntimeTask, TaskStore } from '../tasks/engine';
 import type { DatabaseDriver } from './database';
 import type { StoredRecord } from './types';
+import { mergeWindowCollectionRanges, type WindowCollectionRange } from '../hrss/window-workload';
 
 interface TaskRow {
   id: string; type: string; name: string; system_id?: string; matter_id?: string; status: RuntimeTask['status'];
@@ -134,7 +135,7 @@ export class SqlitePlatformStore implements TaskStore, AuditLog, SettingsStore {
     return { rows: rows.map(taskFromRow), total: total?.count ?? 0 };
   }
 
-  /** Prefer the latest batch without skipped requests, including real empties; retain the latest task warning. */
+  /** Prefer the latest complete batch, including real empties; retain the latest task warning. */
   async successfulSnapshots(systemId: string, matterIds: string[]): Promise<{ records: StoredRecord[]; tasks: RuntimeTask[] }> {
     const records: StoredRecord[] = [];
     const tasks: RuntimeTask[] = [];
@@ -142,7 +143,9 @@ export class SqlitePlatformStore implements TaskStore, AuditLog, SettingsStore {
       const latest = await this.database.all<TaskRow>(
         `SELECT * FROM runtime_tasks WHERE system_id=? AND matter_id=? AND type='data-return'
          AND (id=(SELECT id FROM runtime_tasks WHERE system_id=? AND matter_id=? AND type='data-return' AND status='completed'
-                   AND COALESCE(json_extract(progress_json,'$.skippedRequests'),0)=0 ORDER BY finished_at DESC,created_at DESC,rowid DESC LIMIT 1)
+                   AND COALESCE(json_extract(progress_json,'$.skippedRequests'),0)=0
+                   AND COALESCE(json_extract(progress_json,'$.skippedRecords'),0)=0
+                   AND COALESCE(json_extract(progress_json,'$.partial'),0)=0 ORDER BY finished_at DESC,created_at DESC,rowid DESC LIMIT 1)
            OR id=(SELECT id FROM runtime_tasks WHERE system_id=? AND matter_id=? AND type='data-return' ORDER BY created_at DESC,rowid DESC LIMIT 1))
          ORDER BY created_at DESC,rowid DESC`,
         [systemId, matterId, systemId, matterId, systemId, matterId]);
@@ -150,14 +153,16 @@ export class SqlitePlatformStore implements TaskStore, AuditLog, SettingsStore {
         tasks.push({ id: row.id, type: row.type, name: row.name, systemId, matterId, status: row.status,
           progress: JSON.parse(row.progress_json), createdAt: row.created_at, finishedAt: row.finished_at,
           details: row.metadata_json ? JSON.parse(row.metadata_json) : undefined });
-        if (row.status !== 'completed' || JSON.parse(row.progress_json).skippedRequests > 0) continue;
+        const progress = JSON.parse(row.progress_json);
+        if (row.status !== 'completed' || progress.skippedRequests > 0 || progress.skippedRecords > 0 || progress.partial === true) continue;
         const rows = await this.database.all<{ record_key: string; data_json: string }>(
           'SELECT record_key,data_json FROM task_output_rows WHERE task_id=? AND system_id=? AND matter_id=? ORDER BY row_no',
           [row.id, systemId, matterId]);
         records.push(...rows.map(record => ({ systemId, matterId, recordKey: record.record_key, data: JSON.parse(record.data_json),
           firstSeenAt: row.created_at, updatedAt: row.finished_at ?? row.created_at })));
       }
-      if (!latest.some((row) => row.status === 'completed' && !(JSON.parse(row.progress_json).skippedRequests > 0))) {
+      if (!latest.some((row) => { const progress = JSON.parse(row.progress_json);
+        return row.status === 'completed' && !(progress.skippedRequests > 0 || progress.skippedRecords > 0 || progress.partial === true); })) {
         const rows = await this.database.all<RecordRow>(
           'SELECT * FROM local_records WHERE system_id=? AND matter_id=?', [systemId, matterId]);
         records.push(...rows.map((row) => ({ systemId, matterId, recordKey: row.record_key, data: JSON.parse(row.data_json),
@@ -174,7 +179,7 @@ export class SqlitePlatformStore implements TaskStore, AuditLog, SettingsStore {
     return this.database.transaction(async () => {
       const records: StoredRecord[] = [];
       const coverage: Array<{ systemId: string; matterId: string; hasData: boolean; lastSuccessAt: number | null;
-        queryRange?: { startDate: string | null; endDate: string | null; dateBasis?: string } }> = [];
+        queryRange?: { startDate: string | null; endDate: string | null; dateBasis?: string }; collectionRanges: WindowCollectionRange[] }> = [];
       const loaded = new Map<string, number>();
       let totalBytes = 0;
       for (const scope of scopes) {
@@ -193,16 +198,31 @@ export class SqlitePlatformStore implements TaskStore, AuditLog, SettingsStore {
             data: JSON.parse(row.data_json), firstSeenAt: row.first_seen_at, updatedAt: row.updated_at })));
           loaded.set(storageKey, count);
         }
-        const task = await this.database.get<TaskRow>(
+        const tasks = await this.database.all<TaskRow>(
           `SELECT * FROM runtime_tasks WHERE system_id=? AND matter_id=? AND type='data-return' AND status='completed'
-           AND COALESCE(json_extract(progress_json,'$.skippedRequests'),0)=0 ORDER BY finished_at DESC,created_at DESC,rowid DESC LIMIT 1`,
+           ORDER BY finished_at DESC,created_at DESC,rowid DESC`,
           [scope.systemId, scope.matterId]);
-        const details = task?.metadata_json ? JSON.parse(task.metadata_json) as Record<string, unknown> : undefined;
         const date = (value: unknown) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
-        coverage.push({ systemId: scope.systemId, matterId: scope.matterId, hasData: count > 0 || Boolean(task),
-          lastSuccessAt: task?.finished_at ?? null,
-          ...(details ? { queryRange: { startDate: date(details.startDate), endDate: date(details.endDate),
-            dateBasis: typeof details.dateBasis === 'string' ? details.dateBasis.slice(0, 100) : undefined } } : {}) });
+        const ranges: WindowCollectionRange[] = [];
+        for (const task of tasks) {
+          const details = task.metadata_json ? JSON.parse(task.metadata_json) as Record<string, unknown> : {};
+          const progress = JSON.parse(task.progress_json) as Record<string, unknown>;
+          const partial = progress.partial === true || Number(progress.skippedRecords) > 0 || Number(progress.skippedRequests) > 0;
+          const precise = Array.isArray(progress.collectionRanges) ? progress.collectionRanges : Array.isArray(details.collectionRanges) ? details.collectionRanges : undefined;
+          const basis = typeof details.dateBasis === 'string' ? details.dateBasis.slice(0, 100) : undefined;
+          if (precise) {
+            for (const range of precise) if (range && typeof range === 'object' && !Array.isArray(range)) {
+              ranges.push({ startDate: date(range.startDate), endDate: date(range.endDate),
+                dateBasis: typeof range.dateBasis === 'string' ? range.dateBasis.slice(0, 100) : basis, ...(range.partial === true ? { partial: true } : {}) });
+            }
+            if (!precise.length) ranges.push({ startDate: null, endDate: null, dateBasis: basis, partial: true });
+          } else ranges.push({ startDate: date(details.startDate), endDate: date(details.endDate), dateBasis: basis, ...(partial ? { partial: true } : {}) });
+        }
+        const latestDetails = tasks[0]?.metadata_json ? JSON.parse(tasks[0].metadata_json) as Record<string, unknown> : undefined;
+        coverage.push({ systemId: scope.systemId, matterId: scope.matterId, hasData: count > 0 || tasks.length > 0,
+          lastSuccessAt: tasks[0]?.finished_at ?? null, collectionRanges: mergeWindowCollectionRanges(ranges),
+          ...(latestDetails ? { queryRange: { startDate: date(latestDetails.startDate), endDate: date(latestDetails.endDate),
+            dateBasis: typeof latestDetails.dateBasis === 'string' ? latestDetails.dateBasis.slice(0, 100) : undefined } } : {}) });
       }
       return { records, coverage };
     });

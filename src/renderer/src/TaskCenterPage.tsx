@@ -4,6 +4,7 @@ import type { ReturnBatchState } from '../../core/query/return-batches';
 import { hrssTaskDateLabel } from '../../core/hrss/date-filters';
 import { taskProgressPercent, taskStatusLabel } from './ui-format';
 import './TaskCenterPage.css';
+import { taskHasGaps } from '../../core/tasks/outcome';
 
 export type ReturnBatchCounts = ReturnBatchState['counts'];
 export interface ReturnBatchSnapshot extends ReturnBatchState {
@@ -72,6 +73,7 @@ const COUNT_LABELS: Array<[keyof ReturnBatchCounts, string]> = [
 export function ReturnBatchSummary({ batch }: { batch: ReturnBatchSnapshot }) {
   return <dl className="return-batch-counts" aria-label="本批次任务统计">
     {COUNT_LABELS.map(([key, label]) => <div key={key} className={key === 'failed' && batch.counts.failed ? 'has-failures' : ''}><dt>{label}</dt><dd>{batch.counts[key]}</dd></div>)}
+    {batch.tasks.some(taskHasGaps) && <div className="has-gaps"><dt>有跳过</dt><dd>{batch.tasks.filter(taskHasGaps).length}</dd></div>}
   </dl>;
 }
 
@@ -144,7 +146,7 @@ export function TaskCenterPage({ systemId, matterId, matterName, pageSize, onVie
   });
   const retryFailed = () => action('retry-failed', async () => {
     const result = await api.returnBatches.retryFailed(systemId, returnBatchId);
-    return { message: `已为 ${result.count} 个失败事项创建新的回流任务。`, batchId: result.batchId };
+    return { message: `已为 ${result.count} 个事项创建补充回流任务，已保存的数据继续保留。`, batchId: result.batchId };
   });
   const view = (task: RuntimeTask) => { if (onViewTask) onViewTask(task); else onViewBatch(task.id); };
   const counts = current.batch?.counts;
@@ -158,7 +160,7 @@ export function TaskCenterPage({ systemId, matterId, matterName, pageSize, onVie
       {current.batch ? <ReturnBatchSummary batch={current.batch} /> : <p className="return-batch-loading">{current.loading ? '正在读取本批次任务…' : '批次暂时无法加载'}</p>}
       <div className="return-batch-actions"><span>每个业务独立保存结果，可分别查看或重新执行。</span><div>
         <button className="secondary" disabled={Boolean(busy) || !counts?.queued} onClick={() => void cancelPending()}>{busy === 'cancel-pending' ? '正在取消…' : '取消等待任务'}</button>
-        <button className="secondary" disabled={Boolean(busy) || !counts?.failed} onClick={() => void retryFailed()}>{busy === 'retry-failed' ? '正在创建…' : '重新回流失败项'}</button>
+        <button className="secondary" disabled={Boolean(busy) || !(counts?.failed || current.batch?.tasks.some(taskHasGaps))} onClick={() => void retryFailed()}>{busy === 'retry-failed' ? '正在创建…' : '补充未完成事项'}</button>
       </div></div>
     </section>}
     {(message || current.error) && <div className={current.error ? 'inline-error task-center-message' : 'message task-center-message'} role="status">{current.error || message}
@@ -171,11 +173,12 @@ export function TaskCenterPage({ systemId, matterId, matterName, pageSize, onVie
       const name = returnBatchId ? task.name.split(' / ').at(-1) ?? task.name : task.name;
       return <tr key={task.id} data-task-id={task.id}><td className="batch-id" title={task.id}>{task.id.slice(0, 8).toUpperCase()}</td><td className="task-name-cell" title={task.name}>{name}
         {!returnBatchId && parentBatchId && onReturnBatchChange && <button className="link-button task-parent-batch" onClick={() => onReturnBatchChange(parentBatchId)}>查看任务组 · {parentBatchId.slice(0, 8).toUpperCase()}</button>}</td>
-        <td>{returnTaskPeriod(task, systemId)}</td><td><span className={`status-chip ${task.status}`}>{taskStatusLabel(task.status)}</span></td>
+        <td>{returnTaskPeriod(task, systemId)}</td><td><span className={`status-chip ${task.status}${taskHasGaps(task) ? ' has-gaps' : ''}`}>{taskStatusLabel(task.status, task.progress)}</span></td>
         <td><div className="task-progress">{percent !== undefined && <progress max={100} value={percent} aria-label={`${task.name}进度`} />}<span>{task.progress.message ?? (percent !== undefined ? `${percent}%` : '等待进度')}</span></div></td>
-        <td>{new Date(task.createdAt).toLocaleString()}</td><td className={task.error ? 'error-text task-result-cell' : 'task-result-cell'}>{task.error ?? (task.finishedAt ? taskStatusLabel(task.status) : task.status === 'queued' ? '等待执行' : '执行中')}</td>
+        <td>{new Date(task.createdAt).toLocaleString()}</td><td className={task.error ? 'error-text task-result-cell' : 'task-result-cell'}>{task.error ?? (task.finishedAt ? taskStatusLabel(task.status, task.progress) : task.status === 'queued' ? '等待执行' : '执行中')}</td>
         <td className="task-center-row-actions">{['queued', 'running'].includes(task.status) && <button className="link-button error-text" disabled={Boolean(busy)} onClick={() => void cancel(task)}>取消</button>}
           {task.type==='data-return'&&['failed','cancelled'].includes(task.status)&&Boolean(task.details?.returnContext)&&systemId!=='shenzhen-one-window'&&<button className="link-button" disabled={Boolean(busy)} onClick={()=>void resume(task)}>继续回流</button>}
+          {task.type==='data-return'&&taskHasGaps(task)&&Boolean(task.details?.returnContext)&&systemId!=='shenzhen-one-window'&&<button className="link-button" disabled={Boolean(busy)} onClick={()=>void resume(task)}>补充回流</button>}
           {task.type === 'data-return' && task.status === 'completed' && task.systemId && task.matterId && <button className="link-button" onClick={() => view(task)}>在回流数据中查看</button>}</td></tr>;
     })}{!current.rows.length && <tr><td colSpan={8} className="empty">{current.loading ? '正在读取任务…' : current.error ? '暂时无法读取任务' : '暂无任务记录'}</td></tr>}</tbody></table></section>
     {!returnBatchId && current.total > pageSize && <div className="pagination"><span>共 {current.total} 条 · 第 {page}/{Math.ceil(current.total / pageSize)} 页</span>

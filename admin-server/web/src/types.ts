@@ -9,6 +9,7 @@ export type LicenseRecord = {
   allowed_systems_json: string; allowed_matters_json?: string; max_devices: number; allow_export: number;
   allowed_tools_json?: string;
   allow_auto_sync: number; allow_auto_update: number; status: string; created_at: number;
+  allow_window_workload?: number;
 };
 export type DeviceRecord = {
   id: string; license_id: string; customer_name: string; device_id: string; status: string;

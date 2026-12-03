@@ -19,6 +19,13 @@ export interface WindowWorkloadScope {
   lastSuccessAt: number | null;
   queryAvailable?: boolean;
   queryRange?: { startDate: string | null; endDate: string | null; dateBasis?: string };
+  collectionRanges?: WindowCollectionRange[];
+}
+export interface WindowCollectionRange {
+  startDate: string | null;
+  endDate: string | null;
+  dateBasis?: string;
+  partial?: boolean;
 }
 export interface WindowWorkloadRecord {
   systemId: string;
@@ -121,7 +128,7 @@ export interface WindowWorkloadData {
   matters: Array<{ key: string; systemId: string; matterId: string; name: string; caseCount: number; eventCount: number }>;
   stages: Array<{ key: string; name: string; eventCount: number }>;
   organizations: string[];
-  sources: Array<{ id: string; name: string; caseCount: number; eventCount: number }>;
+  sources: Array<{ id: string; name: string; caseCount: number; eventCount: number; personCount?: number; collectedMatterCount?: number; authorizedMatterCount?: number }>;
   cases: WindowWorkloadCase[];
   events: WindowWorkloadEvent[];
   coverage: {
@@ -134,10 +141,12 @@ export interface WindowWorkloadData {
     missingTimeCount: number;
     automaticRecordCount: number;
     applicationRecordCount?: number;
+    ambiguousRecordCount?: number;
     invalidCaseCount: number;
     conflictingRecordCount: number;
     lastSuccessAt: number | null;
-    queryRanges: Array<{ systemId: string; matterId: string; matterName: string; startDate: string | null; endDate: string | null; dateBasis?: string }>;
+    queryRanges: Array<WindowCollectionRange & { systemId: string; matterId: string; matterName: string }>;
+    queryGaps?: Array<{ systemId: string; matterId: string; matterName: string; startDate: string; endDate: string; dateBasis?: string }>;
   };
   options: {
     sources: Array<{ value: string; label: string }>;
@@ -160,6 +169,41 @@ function validDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(value + 'T00:00:00Z');
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+/** Union actual queried intervals; a complete recollection resolves only the days it covers. */
+export function mergeWindowCollectionRanges(input: readonly WindowCollectionRange[]): WindowCollectionRange[] {
+  const groups = new Map<string, WindowCollectionRange[]>();
+  for (const range of input) {
+    const basis = text(range.dateBasis);
+    const group = groups.get(basis) ?? []; group.push(range); groups.set(basis, group);
+  }
+  const output: WindowCollectionRange[] = [];
+  for (const [basis, group] of groups) {
+    const dated = group.filter(range => validDate(range.startDate ?? '') && validDate(range.endDate ?? '') && range.startDate! <= range.endDate!);
+    const changes = new Map<number, { full: number; partial: number }>();
+    for (const range of dated) {
+      for (const [time, delta] of [[Date.parse(range.startDate! + 'T00:00:00Z'), 1], [Date.parse(range.endDate! + 'T00:00:00Z') + DAY, -1]]) {
+        const change = changes.get(time) ?? { full: 0, partial: 0 };
+        change[range.partial === true ? 'partial' : 'full'] += delta; changes.set(time, change);
+      }
+    }
+    const boundaries = [...changes.keys()].sort((a, b) => a - b);
+    let fullCount = 0, partialCount = 0;
+    let previous: WindowCollectionRange | undefined;
+    for (let index = 0; index + 1 < boundaries.length; index++) {
+      const start = boundaries[index], end = boundaries[index + 1] - DAY;
+      const change = changes.get(start)!; fullCount += change.full; partialCount += change.partial;
+      if (fullCount + partialCount === 0) { previous = undefined; continue; }
+      const partial = fullCount === 0;
+      const startDate = new Date(start).toISOString().slice(0, 10), endDate = new Date(end).toISOString().slice(0, 10);
+      if (previous && Boolean(previous.partial) === partial && Date.parse(previous.endDate! + 'T00:00:00Z') + DAY === start) previous.endDate = endDate;
+      else { previous = { startDate, endDate, ...(basis ? { dateBasis: basis } : {}), ...(partial ? { partial: true } : {}) }; output.push(previous); }
+    }
+    if (dated.length !== group.length) output.push({ startDate: null, endDate: null, ...(basis ? { dateBasis: basis } : {}),
+      ...(group.some(range => range.partial && !dated.includes(range)) ? { partial: true } : {}) });
+  }
+  return output;
 }
 
 export function defaultWindowWorkloadFilters(now = Date.now()): WindowWorkloadFilters {
@@ -222,8 +266,9 @@ function projectedHistory(data: Record<string, unknown>): WindowWorkloadHistory[
 }
 
 type CaseGroup = { records: WindowWorkloadRecord[]; aliases: Set<string>; scope: WindowWorkloadScope };
-function groupCases(records: readonly WindowWorkloadRecord[], scopes: Map<string, WindowWorkloadScope>): { cases: WindowWorkloadCase[]; invalidCaseCount: number } {
+function groupCases(records: readonly WindowWorkloadRecord[], scopes: Map<string, WindowWorkloadScope>) {
   const aliases = new Map<string, CaseGroup>(), groups = new Set<CaseGroup>();
+  const applicantNames = new Map<string, Set<string>>();
   let invalidCaseCount = 0;
   for (const row of records) {
     const namespace = matterKey(row.systemId, row.matterId), scope = scopes.get(namespace);
@@ -254,15 +299,38 @@ function groupCases(records: readonly WindowWorkloadRecord[], scopes: Map<string
     const data = latest.data, scope = group.scope, history = projectedHistory(data);
     const canonical = canonicalMatter(scope.systemId, scope.matterId);
     const caseNumber = text(data.caseNumber) || text(data.applicationNumber) || text(data.applyBh) || text(data.slbh) || text(data.caseId) || text(data.processNumber);
-    return {
+    const item = {
       key: digest([...group.aliases].filter(alias => alias.includes(':application:')).sort()[0]
         || [...group.aliases].filter(alias => alias.includes(':process:')).sort()[0] || [...group.aliases].sort()[0]), systemId: scope.systemId, systemName: sourceNames[scope.systemId],
       matterKey: matterKey(scope.systemId, canonical), matterId: canonical, matterName: scope.matterName, caseNumber,
       subjectName: text(data.subjectName) || text(data.unitName) || text(data.name), organization: text(data.organization),
       applicationDate: dateTime(data.appliedAt) || dateTime(data.applyDate), historyStatus: text(data.handlingRecordStatus), historyCount: history.length, history,
     };
+    // Internal classification evidence only: never add contact fields to the dashboard payload.
+    applicantNames.set(item.key, new Set([text(data.name), text(data.applyName), text(data.applicantName), text(data.contactName),
+      ...history.filter(explicitApplication).flatMap(entry => [entry.operator, entry.reviewer])].filter(Boolean)));
+    return item;
   });
-  return { cases, invalidCaseCount };
+  return { cases, invalidCaseCount, applicantNames };
+}
+
+function explicitApplication(history: WindowWorkloadHistory): boolean {
+  return history.stageType === 'shenqing' || /^(?:申请|提交申请|申请提交|个人申请|单位申请|网上申请|网上申报|申请人提交|申报|提交|补正申请|补充申请)$/.test(history.step.trim());
+}
+
+function administrativeOrganization(value: string): boolean {
+  if (/公司|企业|对外服务|个人用户|申请人|申请单位/.test(value)) return false;
+  return /街道(?:办事处)?|人力资源(?:和社会保障)?(?:局|部门|服务中心)|人社局|劳动(?:就业|保障)|公共就业|就业服务中心|人才服务中心|政务服务(?:中心|局)/.test(value);
+}
+
+function staffEvidence(item: WindowWorkloadCase, history: WindowWorkloadHistory, role: 'operator' | 'reviewer', applicantNames: ReadonlySet<string>): boolean {
+  // Shenzhen's independent reviewer field explicitly identifies the workflow reviewer.
+  if (item.systemId === SHENZHEN_SYSTEM_ID && role === 'reviewer') return true;
+  const name = role === 'operator' ? history.operator : history.reviewer;
+  if (name && applicantNames.has(name)) return false;
+  // A source user id alone identifies an account, not an employee. Require workflow AND agency evidence.
+  const staffStep = /受理|审核|审批|初审|复审|审查|认定|公示|支付|拨付|办结|核验|复核|核准|确认/.test(history.step);
+  return staffStep && administrativeOrganization(history.organization || item.organization);
 }
 
 function automatic(history: WindowWorkloadHistory, name: string): boolean {
@@ -273,12 +341,12 @@ function category(event: Pick<WindowWorkloadEvent, 'role' | 'step' | 'action'>):
   if (event.role === 'reviewer' || /审核|审批|初审|复审|审查/.test(event.step + event.action)) return 'review';
   return /受理/.test(event.step + event.action) ? 'acceptance' : 'other';
 }
-function aggregateEvents(cases: WindowWorkloadCase[]) {
+function aggregateEvents(cases: WindowWorkloadCase[], applicants: Map<string, Set<string>>) {
   const entries = new Map<string, WindowWorkloadEvent>(), conflicts = new Set<string>();
-  let missingPersonCount = 0, missingTimeCount = 0, automaticRecordCount = 0, applicationRecordCount = 0;
+  let missingPersonCount = 0, missingTimeCount = 0, automaticRecordCount = 0, applicationRecordCount = 0, ambiguousRecordCount = 0;
   for (const item of cases) for (const [index, history] of item.history.entries()) {
     // This source node represents submission by the external applicant, not a window staff action.
-    if (item.systemId === SHENZHEN_SYSTEM_ID && history.stageType === 'shenqing') { applicationRecordCount++; continue; }
+    if (explicitApplication(history)) { applicationRecordCount++; continue; }
     const roles = item.systemId === SHENZHEN_SYSTEM_ID ? ['operator', 'reviewer'] as const : ['operator'] as const;
     for (const role of roles) {
       const rawName = role === 'operator' ? history.operator : history.reviewer;
@@ -294,6 +362,7 @@ function aggregateEvents(cases: WindowWorkloadCase[]) {
       if (!identified) missingPersonCount++;
       if (!handledAt) missingTimeCount++;
       if (!identified || !handledAt) continue;
+      if (!staffEvidence(item, history, role, applicants.get(item.key) ?? new Set())) { ambiguousRecordCount++; continue; }
       const personName = rawName || '未提供姓名';
       const organization = history.organization || item.organization;
       const personKey = digest([item.systemId, history.organizationId || organization, personId ? ['id', personId] : ['name', personName]]);
@@ -307,7 +376,7 @@ function aggregateEvents(cases: WindowWorkloadCase[]) {
       else entries.set(key, event);
     }
   }
-  return { events: [...entries.values()], missingPersonCount, missingTimeCount, automaticRecordCount, applicationRecordCount, conflictingRecordCount: conflicts.size };
+  return { events: [...entries.values()], missingPersonCount, missingTimeCount, automaticRecordCount, applicationRecordCount, ambiguousRecordCount, conflictingRecordCount: conflicts.size };
 }
 
 export function buildWindowWorkload(input: WindowWorkloadInput): WindowWorkloadData {
@@ -319,9 +388,11 @@ export function buildWindowWorkload(input: WindowWorkloadInput): WindowWorkloadD
     scopes.set(key, previous ? { ...previous, hasData: previous.hasData || scope.hasData,
       lastSuccessAt: Math.max(previous.lastSuccessAt ?? 0, scope.lastSuccessAt ?? 0) || null,
       queryAvailable: previous.queryAvailable !== false || scope.queryAvailable !== false,
+      collectionRanges: mergeWindowCollectionRanges([...(previous.collectionRanges ?? (previous.queryRange ? [previous.queryRange] : [])),
+        ...(scope.collectionRanges ?? (scope.queryRange ? [scope.queryRange] : []))]),
       queryRange: (scope.lastSuccessAt ?? 0) > (previous.lastSuccessAt ?? 0) ? scope.queryRange : previous.queryRange } : { ...scope });
   }
-  const grouped = groupCases(input.records, scopes), all = aggregateEvents(grouped.cases);
+  const grouped = groupCases(input.records, scopes), all = aggregateEvents(grouped.cases, grouped.applicantNames);
   const sourceOptions = [...new Set([...scopes.values()].map(scope => scope.systemId))].sort().map(value => ({ value, label: sourceNames[value] }));
   const matterOptions = [...scopes.entries()].map(([value, scope]) => ({ value, label: sourceNames[scope.systemId] + ' · ' + scope.matterName }));
   const organizationOptions = [...new Set(all.events.map(event => event.organization).filter(Boolean))].sort().map(value => ({ value, label: value }));
@@ -375,15 +446,32 @@ export function buildWindowWorkload(input: WindowWorkloadInput): WindowWorkloadD
     caseCount: rows?.cases.size ?? 0, eventCount: rows?.eventCount ?? 0 }; });
   const sources = sourceOptions.filter(source => !filters.systemId || source.value === filters.systemId).map(source => {
     const rows = bySource.get(source.value);
-    return { id: source.value, name: source.label, caseCount: rows?.cases.size ?? 0, eventCount: rows?.eventCount ?? 0 };
+    const scopesForSource = selectedScopes.filter(([, scope]) => scope.systemId === source.value);
+    return { id: source.value, name: source.label, caseCount: rows?.cases.size ?? 0, eventCount: rows?.eventCount ?? 0,
+      personCount: people.filter(person => person.systemId === source.value).length, collectedMatterCount: scopesForSource.filter(([, scope]) => scope.hasData).length,
+      authorizedMatterCount: scopesForSource.length };
   });
   const selectedCases = grouped.cases.filter(item => selectedScopeKeys.has(item.matterKey));
-  const selectedQuality = aggregateEvents(selectedCases);
+  const selectedQuality = aggregateEvents(selectedCases, grouped.applicantNames);
   const collectedMatterCount = selectedScopes.filter(([, scope]) => scope.hasData).length;
   const hasLocal = selectedCases.length > 0, hasEvidence = collectedMatterCount > 0 || hasLocal;
-  const state = collectedMatterCount === selectedScopes.length && collectedMatterCount > 0 ? 'synced'
-    : collectedMatterCount > 0 ? 'partial' : hasLocal ? 'local-only' : 'not-synced';
   const count = (value: number) => hasEvidence ? value : null;
+  const queryRanges: WindowWorkloadData['coverage']['queryRanges'] = selectedScopes.flatMap(([, scope]) =>
+    mergeWindowCollectionRanges(scope.collectionRanges?.length ? scope.collectionRanges : [scope.queryRange ?? { startDate: null, endDate: null }])
+      .map(range => ({ ...range, systemId: scope.systemId, matterId: canonicalMatter(scope.systemId, scope.matterId), matterName: scope.matterName })));
+  const queryGaps: NonNullable<WindowWorkloadData['coverage']['queryGaps']> = [];
+  const lastRange = new Map<string, WindowWorkloadData['coverage']['queryRanges'][number]>();
+  for (const range of queryRanges) if (range.startDate && range.endDate) {
+    const key = JSON.stringify([range.systemId, range.matterId, range.dateBasis ?? '']), previous = lastRange.get(key);
+    if (previous?.endDate && Date.parse(range.startDate + 'T00:00:00Z') - Date.parse(previous.endDate + 'T00:00:00Z') > DAY) {
+      queryGaps.push({ ...range, startDate: new Date(Date.parse(previous.endDate + 'T00:00:00Z') + DAY).toISOString().slice(0, 10),
+        endDate: new Date(Date.parse(range.startDate + 'T00:00:00Z') - DAY).toISOString().slice(0, 10) });
+    }
+    lastRange.set(key, range);
+  }
+  const state = collectedMatterCount === selectedScopes.length && collectedMatterCount > 0
+    ? queryRanges.some(range => range.partial) || queryGaps.length > 0 ? 'partial' : 'synced'
+    : collectedMatterCount > 0 ? 'partial' : hasLocal ? 'local-only' : 'not-synced';
   return {
     generatedAt, filters,
     summary: { caseCount: count(caseKeys.size), eventCount: count(events.length), acceptanceCount: count(acceptanceCount),
@@ -396,12 +484,10 @@ export function buildWindowWorkload(input: WindowWorkloadInput): WindowWorkloadD
       incompleteCaseCount: selectedCases.filter(item => !['collected', 'skipped-pending'].includes(item.historyStatus)).length,
       missingPersonCount: selectedQuality.missingPersonCount, missingTimeCount: selectedQuality.missingTimeCount, automaticRecordCount: selectedQuality.automaticRecordCount,
       applicationRecordCount: selectedQuality.applicationRecordCount,
+      ambiguousRecordCount: selectedQuality.ambiguousRecordCount,
       invalidCaseCount: grouped.invalidCaseCount, conflictingRecordCount: selectedQuality.conflictingRecordCount,
       lastSuccessAt: Math.max(...selectedScopes.map(([, scope]) => scope.lastSuccessAt ?? 0), 0) || null,
-      queryRanges: selectedScopes.map(([, scope]) => ({ systemId: scope.systemId, matterId: canonicalMatter(scope.systemId, scope.matterId), matterName: scope.matterName,
-        startDate: validDate(scope.queryRange?.startDate ?? '') ? scope.queryRange!.startDate : null,
-        endDate: validDate(scope.queryRange?.endDate ?? '') ? scope.queryRange!.endDate : null,
-        ...(scope.queryRange?.dateBasis ? { dateBasis: scope.queryRange.dateBasis } : {}) })) },
+      queryRanges, queryGaps },
     options: { sources: sourceOptions, matters: matterOptions, organizations: organizationOptions, people: personOptions },
   };
 }

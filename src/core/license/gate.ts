@@ -16,8 +16,10 @@ export function assertSystemLicensed(grant: LicenseGrant | null, systemId: strin
   }
 }
 
-export function assertFeatureLicensed(grant: LicenseGrant | null, feature: 'export' | 'auto-sync'): void {
+export function assertFeatureLicensed(grant: LicenseGrant | null, feature: 'export' | 'auto-sync' | 'window-workload'): void {
   if (!grant) throw new Error('LICENSE_REQUIRED: 请先激活软件');
+  if (Date.now() >= grant.expiresAt) throw new Error('LICENSE_EXPIRED: 授权已过期');
   if (feature === 'export' && !grant.allowExport) throw new Error('LICENSE_FEATURE_DENIED: 当前授权不包含导出功能');
   if (feature === 'auto-sync' && !grant.allowAutoSync) throw new Error('LICENSE_FEATURE_DENIED: 当前授权不包含自动同步功能');
+  if (feature === 'window-workload' && grant.allowWindowWorkload !== true) throw new Error('LICENSE_FEATURE_DENIED: 当前授权不包含窗口人员办件看板，请联系管理员开通');
 }

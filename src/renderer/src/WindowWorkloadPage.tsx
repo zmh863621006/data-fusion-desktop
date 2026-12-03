@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent } from 'react';
 import type { WindowWorkloadData, WindowWorkloadFilters } from '../../core/hrss/window-workload';
 import { handlingColumns } from '../../core/hrss/handling-records';
@@ -128,7 +128,8 @@ export function WindowWorkloadPage({ load, onExport, onOpenExport, onFullscreen,
   };
   const summary = data?.summary, options = data?.options;
   const stages = data?.stages;
-  const selectedDistribution = distribution === 'stages' ? stages ?? [] : (data?.matters ?? []).map(matter => ({ key: matter.key, name: matter.name, eventCount: matter.eventCount }));
+  const selectedDistribution = (distribution === 'stages' ? [...(stages ?? [])] : (data?.matters ?? []).map(matter => ({ key: matter.key, name: matter.name, eventCount: matter.eventCount })))
+    .sort((left, right) => right.eventCount - left.eventCount || left.name.localeCompare(right.name, 'zh-CN'));
   const hasEvidence = summary?.eventCount !== null && summary?.eventCount !== undefined;
   return <section ref={root} className="window-workload" aria-label="窗口人员办件看板" aria-busy={loading}>
     <header className="ww-header"><div><span className="ww-eyebrow">本机业务统计</span><h1>窗口人员办件看板</h1><p>广东人社 · 街道办与深圳一体化统一统计</p></div>
@@ -148,28 +149,33 @@ export function WindowWorkloadPage({ load, onExport, onOpenExport, onFullscreen,
     {error && <p className="ww-notice error" role="alert">{error}{data && <span>当前保留上次读取成功的统计。</span>}<button type="button" className="link-button" disabled={loading} onClick={refresh}>重新读取</button></p>}
     {actionError && <p className="ww-notice error" role="alert">{actionError}</p>}
     {exportResult && <p className="ww-notice success" role="status">报表已导出{exportResult.caseCount !== undefined ? `，共 ${number(exportResult.caseCount)} 个办件` : ''}{exportResult.eventCount !== undefined ? `、${number(exportResult.eventCount)} 条办理记录` : ''}。{onOpenExport && <button type="button" className="link-button" onClick={() => { void onOpenExport(exportResult.path).catch(() => { if (mounted.current) setActionError('导出目录暂时无法打开，请重试。'); }); }}>打开导出目录</button>}</p>}
-    {data && <div className="ww-context"><span>统计期间 <b>{data.filters.startDate} 至 {data.filters.endDate}</b></span><span>最近成功回流 <b>{stamp(data.coverage.lastSuccessAt)}</b></span><span>{data.coverage.state === 'not-synced' ? '等待首次回流' : data.coverage.state === 'local-only' ? '仅本机历史资料' : data.coverage.state === 'partial' ? '部分事项已有数据' : '已读取本机采集结果'}</span></div>}
+    {data && <div className="ww-context"><span>统计期间 <b>{data.filters.startDate} 至 {data.filters.endDate}</b></span><span>最近完成回流 <b>{stamp(data.coverage.lastSuccessAt)}</b></span><span>{data.coverage.state === 'not-synced' ? '等待首次回流' : data.coverage.state === 'local-only' ? '仅本机历史资料' : data.coverage.state === 'partial' ? '部分事项或采集区间仍有空缺' : '已读取本机采集结果'}</span></div>}
     <div className="ww-kpis" aria-label="窗口办件概览">{[
       ['涉及办件数', summary?.caseCount, '件', '同一办件在所选范围内计一次'],
-      ['办理次数', summary?.eventCount, '次', '按实际人员操作计数'],
+      ['工作人员办理次数', summary?.eventCount, '次', '已识别工作人员的实际操作'],
       ['受理次数', summary?.acceptanceCount, '次', '已核实为受理的人员操作'],
       ['审核审批次数', summary?.reviewCount, '次', '按对应操作与审批时间统计'],
       ['参与人员数', summary?.personCount, '人', '按系统、机构及人员标识区分'],
     ].map(([label, value, unit, note]) => <article key={String(label)}><span>{label}</span><strong>{number(value as number | null | undefined)}<small>{unit}</small></strong><p>{note}</p></article>)}
-      <article><span>事项采集覆盖</span><strong>{number(summary?.collectedMatterCount)}<em> / {number(summary?.authorizedMatterCount)}</em><small>项</small></strong><p>当前已授权的窗口业务范围</p></article></div>
+      <article><span>事项采集覆盖</span><strong>{number(summary?.collectedMatterCount)}<em> / {number(summary?.authorizedMatterCount)}</em><small>项</small></strong><p>已有本地资料，不代表期间采集完整</p></article></div>
     {!data && <div className="ww-initial" role="status"><AppIcon name={error ? 'warning' : 'dashboard'} size={34} /><h2>{loading ? '正在整理本地办理记录' : error ? '等待重新读取' : '等待首次回流'}</h2><p>按本机已采集办件汇总，未采集的指标显示为“—”。</p></div>}
     {data && <>
+      <section className="ww-sources" aria-label="两系统办件对比">{data.sources.map(source => <article key={source.id} className={source.id === 'guangdong-hrss' ? 'hrss' : 'shenzhen'}>
+        <div className="ww-source-heading"><span className="ww-source-mark" /><h2>{source.name}</h2><small>{number(source.collectedMatterCount)} / {number(source.authorizedMatterCount)} 项已有资料</small></div>
+        <div className="ww-source-metrics"><div><span>工作人员办理</span><strong>{source.collectedMatterCount || source.eventCount ? number(source.eventCount) : '—'}<small>次</small></strong></div><div><span>涉及办件</span><strong>{source.collectedMatterCount || source.caseCount ? number(source.caseCount) : '—'}<small>件</small></strong></div><div><span>参与人员</span><strong>{source.collectedMatterCount || source.personCount ? number(source.personCount) : '—'}<small>人</small></strong></div></div>
+      </article>)}</section>
+      {(data.coverage.ambiguousRecordCount ?? 0) > 0 && <p className="ww-review-note" role="status"><AppIcon name="document" size={16} /><span>有 {number(data.coverage.ambiguousRecordCount)} 条记录的人员身份待核对，暂未计入工作人员办理量。原始办理过程仍保留。</span></p>}
       <div className="ww-panels"><section className="ww-panel ww-ranking"><div className="ww-panel-title"><div><span>人员工作量</span><h2>人员办理量排行</h2></div><small>按办理次数</small></div>
         {data.people.length ? <ol className="ww-person-bars">{data.people.slice(0, 8).map((item, index) => <li key={item.key}><button type="button" onClick={() => void openPerson(item)} aria-label={`查看${item.name}的办件明细`}><span className="ww-rank">{index + 1}</span><span className="ww-person-label"><b>{item.name}</b><small>{item.organization || '机构未提供'} · {item.systemName}</small><i style={width(item.eventCount, Math.max(...data.people.map(value => value.eventCount), 1))}><b /></i></span><strong>{number(item.eventCount)}<small>次</small></strong></button></li>)}</ol> : <Empty hasEvidence={hasEvidence} />}</section>
         <section className="ww-panel ww-trend"><div className="ww-panel-title"><div><span>期间变化</span><h2>每日办理趋势</h2></div><small>办理次数</small></div><DailyTrend daily={data.daily} hasEvidence={hasEvidence} /></section>
         <section className="ww-panel ww-distribution"><div className="ww-panel-title"><div><span>业务构成</span><h2>{distribution === 'matters' ? '事项分布' : '办理环节分布'}</h2></div></div>
           {stages && <div className="ww-segmented" role="group" aria-label="分布统计类型"><button type="button" aria-pressed={distribution === 'matters'} onClick={() => setDistribution('matters')}>事项</button><button type="button" aria-pressed={distribution === 'stages'} onClick={() => setDistribution('stages')}>环节</button></div>}
           {selectedDistribution.some(item => item.eventCount > 0) ? <ul className="ww-distribution-bars">{selectedDistribution.filter(item => item.eventCount > 0).slice(0, 8).map(item => <li key={item.key}><div><span title={item.name}>{item.name}</span><b>{number(item.eventCount)}</b></div><i style={width(item.eventCount, Math.max(...selectedDistribution.map(value => value.eventCount), 1))}><b /></i></li>)}</ul> : <Empty hasEvidence={hasEvidence} />}</section></div>
-      <section className="ww-panel ww-people"><div className="ww-panel-title"><div><span>可核对的业务明细</span><h2>人员汇总</h2></div><small>{number(data.people.length)} 人 · 点击查看办件和办理过程</small></div>
-        <div className="ww-table-scroll" role="region" tabIndex={0} aria-label="窗口人员汇总"><table><thead><tr><th>办理人员</th><th>所属机构</th><th>来源系统</th><th>涉及办件</th><th>办理次数</th><th>受理次数</th><th>审核审批</th><th>最近办理</th><th>明细</th></tr></thead><tbody>{data.people.map(item => <tr key={item.key}><th scope="row">{item.name}</th><td>{item.organization || '—'}</td><td>{item.systemName}</td><td>{number(item.caseCount)}</td><td>{number(item.eventCount)}</td><td>{number(item.acceptanceCount)}</td><td>{number(item.reviewCount)}</td><td>{item.lastHandledAt || '—'}</td><td><button type="button" className="link-button" onClick={() => void openPerson(item)}>查看办件</button></td></tr>)}{!data.people.length && <tr><td colSpan={9}><Empty hasEvidence={hasEvidence} /></td></tr>}</tbody></table></div></section>
+      <WindowWorkloadPeopleTable people={data.people} hasEvidence={hasEvidence} onOpenPerson={item => void openPerson(item)} />
       <section className="ww-coverage" aria-label="采集与统计范围"><p><AppIcon name="database" size={17} /><span>仅统计已回流办件。采集日期与办理日期分别保留，较早申请的办件需先回流到本机，才能纳入本期办理量。</span></p>
-        <div><span>办理记录待补齐 <b>{number(data.coverage.incompleteCaseCount)}</b> 件</span><span>缺少人员 <b>{number(data.coverage.missingPersonCount)}</b> 条</span><span>缺少实际办理时间 <b>{number(data.coverage.missingTimeCount)}</b> 条</span><span>自动节点 <b>{number(data.coverage.automaticRecordCount)}</b> 条</span>{data.coverage.invalidCaseCount > 0 && <span>办件编号待核对 <b>{number(data.coverage.invalidCaseCount)}</b> 条</span>}{data.coverage.conflictingRecordCount > 0 && <span>记录内容待核对 <b>{number(data.coverage.conflictingRecordCount)}</b> 条</span>}</div>
-        {data.coverage.queryRanges.length > 0 && <details className="ww-source-coverage"><summary>查看各事项的采集范围</summary><div className="ww-table-scroll" role="region" aria-label="各事项采集日期范围" tabIndex={0}><table><thead><tr><th>来源系统</th><th>业务事项</th><th>采集日期口径</th><th>开始日期</th><th>截止日期</th></tr></thead><tbody>{data.coverage.queryRanges.map(item => <tr key={item.systemId + '/' + item.matterId}><td>{item.systemId === 'guangdong-hrss' ? '广东人社 · 街道办' : '深圳一体化'}</td><td>{item.matterName}</td><td>{item.dateBasis || '未记录'}</td><td>{item.startDate || '未记录'}</td><td>{item.endDate || '未记录'}</td></tr>)}</tbody></table></div></details>}
+        <div><span>办理记录待补齐 <b>{number(data.coverage.incompleteCaseCount)}</b> 件</span><span>缺少人员 <b>{number(data.coverage.missingPersonCount)}</b> 条</span><span>缺少实际办理时间 <b>{number(data.coverage.missingTimeCount)}</b> 条</span><span>申请节点 <b>{number(data.coverage.applicationRecordCount ?? 0)}</b> 条</span><span>自动节点 <b>{number(data.coverage.automaticRecordCount)}</b> 条</span>{data.coverage.invalidCaseCount > 0 && <span>办件编号待核对 <b>{number(data.coverage.invalidCaseCount)}</b> 条</span>}{data.coverage.conflictingRecordCount > 0 && <span>记录内容待核对 <b>{number(data.coverage.conflictingRecordCount)}</b> 条</span>}</div>
+        <p className="ww-quality-note">上述记录质量为已选事项的全部本地资料；申请节点、自动节点及身份待核对记录不计入工作人员统计。</p>
+        {data.coverage.queryRanges.length > 0 && <details className="ww-source-coverage"><summary>查看各事项的采集范围与空档</summary><p className="ww-quality-note">合并历次成功任务的实际查询区间；缺项区间和区间空档分别保留。此处为采集日期，不代表办理日期已完整覆盖。</p><div className="ww-table-scroll" role="region" aria-label="各事项采集日期范围" tabIndex={0}><table><thead><tr><th>来源系统</th><th>业务事项</th><th>采集日期口径</th><th>开始日期</th><th>截止日期</th><th>采集情况</th></tr></thead><tbody>{data.coverage.queryRanges.map((item, index) => <tr key={item.systemId + '/' + item.matterId + '/' + index}><td>{item.systemId === 'guangdong-hrss' ? '广东人社 · 街道办' : '深圳一体化'}</td><td>{item.matterName}</td><td>{item.dateBasis || '未记录'}</td><td>{item.startDate || '未记录'}</td><td>{item.endDate || '未记录'}</td><td><span className={`ww-range-state ${item.partial ? 'partial' : ''}`}>{item.partial ? '有缺项' : item.startDate && item.endDate ? '区间已查询' : '范围未记录'}</span></td></tr>)}{data.coverage.queryGaps?.map((item, index) => <tr key={'gap-' + index}><td>{item.systemId === 'guangdong-hrss' ? '广东人社 · 街道办' : '深圳一体化'}</td><td>{item.matterName}</td><td>{item.dateBasis || '未记录'}</td><td>{item.startDate}</td><td>{item.endDate}</td><td><span className="ww-range-state partial">区间空档</span></td></tr>)}</tbody></table></div></details>}
       </section>
       <footer className="ww-footer"><span>同一办件可由多人办理，人员办件数之和可能大于总办件数。办理记录按原值展示。</span><span>统计于 {stamp(data.generatedAt)}</span></footer>
     </>}
@@ -181,6 +187,31 @@ export function WindowWorkloadPage({ load, onExport, onOpenExport, onFullscreen,
 
 function Empty({ hasEvidence }: { hasEvidence: boolean }) { return <div className="ww-empty"><AppIcon name="document" size={27} /><strong>{hasEvidence ? '所选期间暂无可统计的人员办理记录' : '等待首次回流'}</strong><span>{hasEvidence ? '可调整办理日期、来源系统或人员范围。' : '完成已授权业务回流后，这里会显示本机统计。'}</span></div>; }
 
+export function windowWorkloadPeoplePage(people: WindowWorkloadData['people'], page: number, pageSize: number, search = '') {
+  const size = [20, 50, 100].includes(pageSize) ? pageSize : 20;
+  const query = search.trim().toLocaleLowerCase('zh-CN');
+  const filtered = query ? people.filter(person => (person.name + ' ' + person.organization).toLocaleLowerCase('zh-CN').includes(query)) : people;
+  const pageCount = Math.max(1, Math.ceil(filtered.length / size));
+  const current = Math.min(pageCount, Math.max(1, Number.isFinite(page) ? Math.floor(page) : 1));
+  const start = (current - 1) * size;
+  return { rows: filtered.slice(start, start + size), total: filtered.length, pageCount, page: current,
+    start: filtered.length ? start + 1 : 0, end: Math.min(start + size, filtered.length) };
+}
+
+export function WindowWorkloadPeopleTable({ people, hasEvidence, onOpenPerson }: {
+  people: WindowWorkloadData['people']; hasEvidence: boolean; onOpenPerson(person: WindowWorkloadData['people'][number]): void;
+}) {
+  const [page, setPage] = useState(1), [pageSize, setPageSize] = useState(20), [search, setSearch] = useState('');
+  const [source, setSource] = useState(people);
+  useEffect(() => { setPage(1); setSource(people); }, [people]);
+  const result = useMemo(() => windowWorkloadPeoplePage(people, source === people ? page : 1, pageSize, search), [people, source, page, pageSize, search]);
+  return <section className="ww-panel ww-people"><div className="ww-panel-title"><div><span>可核对的业务明细</span><h2>人员汇总</h2></div><small>{number(people.length)} 人 · 点击查看办件和办理过程</small></div>
+    <div className="ww-people-toolbar"><label><AppIcon name="search" size={17} /><input type="search" aria-label="搜索人员姓名或机构" placeholder="搜索姓名或机构" value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} /></label><span>此处搜索和翻页仅影响人员表，概览、排行与导出仍按全部筛选结果统计。</span></div>
+    <div className="ww-table-scroll" role="region" tabIndex={0} aria-label="窗口人员汇总"><table><thead><tr><th>办理人员</th><th>所属机构</th><th>来源系统</th><th>涉及办件</th><th>办理次数</th><th>受理次数</th><th>审核审批</th><th>最近办理</th><th>明细</th></tr></thead><tbody>{result.rows.map(item => <tr key={item.key}><th scope="row">{item.name}</th><td>{item.organization || '—'}</td><td>{item.systemName}</td><td>{number(item.caseCount)}</td><td>{number(item.eventCount)}</td><td>{number(item.acceptanceCount)}</td><td>{number(item.reviewCount)}</td><td>{item.lastHandledAt || '—'}</td><td><button type="button" className="link-button" onClick={() => onOpenPerson(item)}>查看办件</button></td></tr>)}{!result.rows.length && <tr><td colSpan={9}>{search ? <p className="ww-empty">没有匹配的人员，请调整姓名或机构关键词。</p> : <Empty hasEvidence={hasEvidence} />}</td></tr>}</tbody></table></div>
+    <nav className="ww-pagination" aria-label="人员汇总分页"><span aria-live="polite">第 {number(result.start)}–{number(result.end)} 人，共 {number(result.total)} 人</span><label>每页<select aria-label="人员表每页条数" value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); setPage(1); }}>{[20, 50, 100].map(size => <option key={size} value={size}>{size} 人</option>)}</select></label><div><button type="button" aria-label="人员表上一页" disabled={result.page <= 1} onClick={() => setPage(result.page - 1)}>上一页</button><span>{result.page} / {result.pageCount}</span><button type="button" aria-label="人员表下一页" disabled={result.page >= result.pageCount} onClick={() => setPage(result.page + 1)}>下一页</button></div></nav>
+  </section>;
+}
+
 function DailyTrend({ daily, hasEvidence }: { daily: WindowWorkloadData['daily']; hasEvidence: boolean }) {
   if (!daily.some(day => day.eventCount > 0)) return <Empty hasEvidence={hasEvidence} />;
   const max = Math.max(...daily.map(day => Math.max(day.hrssCount, day.shenzhenCount)), 1);
@@ -188,7 +219,7 @@ function DailyTrend({ daily, hasEvidence }: { daily: WindowWorkloadData['daily']
   const y = (count: number) => 132 - count / max * 112;
   const point = (key: 'hrssCount' | 'shenzhenCount') => daily.map((day, index) => `${x(index)},${y(day[key])}`).join(' ');
   const labelIndices = [...new Set([0, Math.floor((daily.length - 1) / 2), daily.length - 1])];
-  return <div className="ww-trend-body"><svg viewBox="0 0 600 160" role="img" aria-label={`每日办理次数趋势，广东人社 ${number(daily.reduce((sum, day) => sum + day.hrssCount, 0))} 次，深圳一体化 ${number(daily.reduce((sum, day) => sum + day.shenzhenCount, 0))} 次`}><line className="ww-grid-line" x1="30" y1="20" x2="570" y2="20" /><line className="ww-grid-line" x1="30" y1="76" x2="570" y2="76" /><line className="ww-grid-line" x1="30" y1="132" x2="570" y2="132" /><text x="1" y="24">{max}</text><text x="9" y="135">0</text><polyline className="ww-series-hrss" points={point('hrssCount')} /><polyline className="ww-series-shenzhen" points={point('shenzhenCount')} />{daily.length === 1 && <><circle className="ww-dot-hrss" cx="300" cy={y(daily[0].hrssCount)} r="3" /><circle className="ww-dot-shenzhen" cx="300" cy={y(daily[0].shenzhenCount)} r="3" /></>}{labelIndices.map(index => <text key={index} x={x(index)} y="155" textAnchor="middle">{daily[index].date.slice(5)}</text>)}</svg><div className="ww-legend"><span><i className="hrss" />广东人社 · 街道办</span><span><i className="shenzhen" />深圳一体化</span></div></div>;
+  return <div className="ww-trend-body"><svg viewBox="0 0 600 160" role="img" aria-label={`每日办理次数趋势，广东人社 ${number(daily.reduce((sum, day) => sum + day.hrssCount, 0))} 次，深圳一体化 ${number(daily.reduce((sum, day) => sum + day.shenzhenCount, 0))} 次`}><line className="ww-grid-line" x1="30" y1="20" x2="570" y2="20" /><line className="ww-grid-line" x1="30" y1="76" x2="570" y2="76" /><line className="ww-grid-line" x1="30" y1="132" x2="570" y2="132" /><text x="1" y="24">{max}</text><text x="9" y="135">0</text><polyline className="ww-series-hrss" points={point('hrssCount')} /><polyline className="ww-series-shenzhen" points={point('shenzhenCount')} />{daily.length === 1 && <><circle className="ww-dot-hrss" cx="300" cy={y(daily[0].hrssCount)} r="3" /><circle className="ww-dot-shenzhen" cx="300" cy={y(daily[0].shenzhenCount)} r="3" /></>}{labelIndices.map(index => <text key={index} x={x(index)} y="155" textAnchor="middle">{daily[index].date.slice(5)}</text>)}</svg><div className="ww-legend"><span><i className="hrss" />广东人社 · 街道办</span><span><i className="shenzhen" />深圳一体化</span></div><p className="ww-trend-note">零值表示本地暂无可统计记录；采集空档见下方范围说明。</p></div>;
 }
 
 export function WindowWorkloadPersonDetails({ data }: { data: WindowWorkloadViewData }) {

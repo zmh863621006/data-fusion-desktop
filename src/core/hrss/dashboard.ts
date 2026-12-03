@@ -1,5 +1,7 @@
 import { HRSS_MATTER_DEFINITIONS, HRSS_SUBDISTRICT_MATTERS } from '../../plugins/guangdong-hrss/catalog';
 import { isHrssHumanResourcesMatter } from './matter-scopes';
+import { progressHasGaps } from '../tasks/outcome';
+import type { TaskProgress } from '../tasks/engine';
 
 export const HRSS_DASHBOARD_SYSTEM_ID = 'guangdong-hrss' as const;
 
@@ -20,7 +22,7 @@ export interface HrssDashboardTask {
   createdAt?: number;
   finishedAt?: number;
   details?: Record<string, unknown>;
-  progress?: { skippedRequests?: number };
+  progress?: Pick<TaskProgress, 'partial' | 'skippedRequests' | 'skippedRecords' | 'collectionRanges'>;
 }
 export interface HrssDashboardInput {
   /** Main-process verified license scope. Do not accept this value from the renderer. */
@@ -55,6 +57,7 @@ export interface HrssMatterSummary {
   lastSuccessAt: number | null;
   latestTaskStatus: HrssTaskStatus | null;
   latestSkippedRequests?: number;
+  latestHasGaps?: boolean;
   coverage: { startDate: string | null; endDate: string | null } | null;
   statuses: HrssCountBucket[];
 }
@@ -299,7 +302,7 @@ export function buildHrssDashboard(input: HrssDashboardInput): HrssDashboardData
   const matters: HrssMatterSummary[] = selected.map((matter) => {
     const records = recordsByMatter.get(matter.id)!;
     const matterTasks = tasks.filter((task) => task.matterId === matter.id);
-    const successful = matterTasks.filter((task) => task.status === 'completed' && (task.progress?.skippedRequests ?? 0) <= 0
+    const successful = matterTasks.filter((task) => task.status === 'completed' && !progressHasGaps(task.progress ?? {})
       && finiteTime(task.finishedAt) && task.finishedAt <= now);
     const lastSuccessAt = successful.length ? Math.max(...successful.map((task) => task.finishedAt!)) : null;
     const lastSuccessfulTask = successful.find((task) => task.finishedAt === lastSuccessAt);
@@ -335,7 +338,8 @@ export function buildHrssDashboard(input: HrssDashboardInput): HrssDashboardData
     const latestTaskStatus = latestTask && TASK_STATUSES.includes(latestTask.status) ? latestTask.status : null;
     const latestSkippedRequests = latestTask?.progress?.skippedRequests;
     return { id: matter.id, name: matter.name, syncState, total: hasEvidence ? records.length : null, lastSuccessAt, latestTaskStatus,
-      ...(latestSkippedRequests && latestSkippedRequests > 0 ? { latestSkippedRequests } : {}), coverage, statuses: localStatuses };
+      ...(latestSkippedRequests && latestSkippedRequests > 0 ? { latestSkippedRequests } : {}),
+      ...(latestTask?.progress && progressHasGaps(latestTask.progress) ? { latestHasGaps: true } : {}), coverage, statuses: localStatuses };
   });
   tracking.total = trackingHasEvidence ? tracking.tracked + tracking.untracked + tracking.unknown : null;
   tracking.streets = [...streets.values()].sort((a, b) => b.total - a.total || STREET_NAMES.indexOf(a.name) - STREET_NAMES.indexOf(b.name));

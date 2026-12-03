@@ -8,7 +8,7 @@ const systemId = 'guangdong-hrss', street = 'enterprise-hiring-difficult-personn
 const filters = { startDate: '2026-12-01', endDate: '2026-12-03' };
 const matter = (id: string): BusinessMatter => ({ id, name: id, uniqueKey: ['recordKey'], querySchema: [], query: vi.fn() });
 const grant = (ids = [street]): LicenseGrant => ({ licenseId: 'isolated-window-workload', expiresAt: Date.now() + 86_400_000,
-  allowedSystems: [systemId], allowedMatters: { [systemId]: ids }, allowExport: true });
+  allowedSystems: [systemId], allowedMatters: { [systemId]: ids }, allowExport: true, allowWindowWorkload: true });
 const row = (index: number): StoredRecord => ({ systemId, matterId: street, recordKey: 'case-' + index, firstSeenAt: 1, updatedAt: 1,
   data: { applyBh: 'case-' + index, unitName: '测试单位', handlingRecordStatus: 'collected', handlingRecords: [
     { operator: '窗口人员甲', organization: '测试街道', handledAt: '2026-12-02 09:00:00', action: '受理', step: '受理' },
@@ -27,11 +27,18 @@ it('reads only authorized window matters and never includes human-resources list
 });
 
 it('does not read storage for missing, expired, human-only or unrelated grants', async () => {
-  for (const value of [null, { ...grant(), expiresAt: 1 }, grant(['unemployment']), { ...grant(), allowedSystems: ['government-info'] }]) {
+  for (const value of [null, { ...grant(), expiresAt: 1 }, { ...grant(), allowWindowWorkload: undefined }, { ...grant(), allowWindowWorkload: false }, grant(['unemployment']), { ...grant(), allowedSystems: ['government-info'] }]) {
     const deps = dependencies(); deps.grant = vi.fn(async () => value);
     await expect(new WindowWorkloadService(deps).preview(filters)).rejects.toThrow('LICENSE_');
     expect(deps.read).not.toHaveBeenCalled();
   }
+});
+
+it('denies a dashboard permission withdrawn during storage access before exposing any records', async () => {
+  const deps = dependencies([row(1)]); let current = grant();
+  deps.grant = vi.fn(async () => current);
+  deps.read = vi.fn(async () => { current = { ...current, allowWindowWorkload: false }; return { records: [row(1)], coverage: [] }; });
+  await expect(new WindowWorkloadService(deps).preview(filters)).rejects.toThrow('LICENSE_FEATURE_DENIED');
 });
 
 it('validates untrusted filters and rejects a source outside the license before storage', async () => {

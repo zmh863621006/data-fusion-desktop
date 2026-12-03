@@ -17,9 +17,12 @@ export type { HrssClientOptions, HrssCredential } from './client';
 export function createGuangdongHrssPlugin(options:HrssClientOptions={}):BusinessSystemPlugin {
   const client=new HrssClient(options);
   const bootstrap=new HrssSessionBootstrap({
-    hasCredential:kind=>kind==='access'?client.hasAccessToken():kind==='wgbt'?client.hasCookie():client.hasTrainingCookie(),
+    hasCredential:kind=>kind==='access'?client.hasAccessToken():kind==='wgbt'?client.hasCookie():client.hasValidatedTrainingSession(),
     acceptCookie:(kind,value)=>kind==='wgbt'?client.acceptBrowserCookie(value):client.acceptTrainingCookie(value),
+    acceptTrainingSession:(cookie,value)=>client.acceptValidatedTrainingSession(cookie,value),
+    scheduleSessionWork:(work,signal)=>client.scheduleSessionWork(work,signal),
   });
+  client.setTrainingSessionRecovery(signal=>bootstrap.ensureTrainingSession(signal));
   let portalSeen=false;
   const state=async():Promise<SessionState>=>{
     if(!client.hasSession()&&!portalSeen)return {systemId:HRSS_SYSTEM_ID,status:'logged-out'};
@@ -49,6 +52,7 @@ export function createGuangdongHrssPlugin(options:HrssClientOptions={}):Business
         {key:'endDate',label:definition.id==='unemployment'?'登记结束日期':'结束日期',type:'date' as const,required:true}],
       uniqueKey:['recordKey'],listColumns:definition.columns.map(({key,label,sensitive})=>({key,label,sensitive})),
       createDefaultContext:()=>({page:1,pageSize:200,filters:hrssDefaultDateFilters(definition.id,(options.now??Date.now)())}),
+      ...(definition.id==='startup-training'?{prepareQuery:async(context:Parameters<typeof queryHrssLedger>[2])=>{await client.prepareTrainingSession(context.signal,true);}}:{}),
       query:context=>queryHrssLedger(client,definition,context,(options.now??Date.now)()),
     }))],
     async initialize(){

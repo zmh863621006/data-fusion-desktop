@@ -19,12 +19,12 @@ export function workspaceAccess(license: LicenseStatus, now = Date.now()) {
   const canOpenTool = (id: string) => Boolean(grant?.allowedTools?.includes(id));
   const canOpenMatter = (systemId: string, matterId: string) => canOpenSystem(systemId)
     && (!grant?.allowedMatters?.[systemId] || grant.allowedMatters[systemId].includes(matterId));
-  const hasWindowWorkload = hrssCatalog.some(matter => isHrssStreetMatter(matter.id) && canOpenMatter('guangdong-hrss', matter.id))
-    || shenzhenCatalog.matters.some(matter => canOpenMatter(shenzhenCatalog.id, matter.id));
+  const hasWindowWorkload = grant?.allowWindowWorkload === true && (hrssCatalog.some(matter => isHrssStreetMatter(matter.id) && canOpenMatter('guangdong-hrss', matter.id))
+    || shenzhenCatalog.matters.some(matter => canOpenMatter(shenzhenCatalog.id, matter.id)));
   const hasHumanResourcesDashboard = hrssCatalog.some(matter => isHrssHumanResourcesMatter(matter.id) && canOpenMatter('guangdong-hrss', matter.id));
   const canOpenPage = (page: AppPage) => page === 'window-workload' ? hasWindowWorkload : page === 'home' || page === 'workspace' ? hasSystems
     : page === 'tools' ? hasHealthTool : page === 'systems' ? hasSystems || hasHealthTool : true;
-  const permissionKey = JSON.stringify([Boolean(grant), grant?.allowedSystems ?? [], grant?.allowedTools ?? [], grant?.allowedMatters ?? {}]);
+  const permissionKey = JSON.stringify([Boolean(grant), grant?.allowedSystems ?? [], grant?.allowedTools ?? [], grant?.allowedMatters ?? {}, grant?.allowWindowWorkload === true]);
   return { hasSystems, hasHealthTool, hasWindowWorkload, hasHumanResourcesDashboard, defaultPage, canOpenSystem, canOpenSourceTab, canOpenTool, canOpenMatter, canOpenPage, permissionKey,
     resolvePage: (page: AppPage) => canOpenPage(page) ? page : defaultPage };
 }

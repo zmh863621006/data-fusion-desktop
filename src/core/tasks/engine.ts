@@ -1,4 +1,5 @@
 import { DEFAULT_APP_SETTINGS } from '../settings/types';
+import type { QueryCollectionRange } from '../query/types';
 
 export type TaskStatus = 'queued' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
 
@@ -13,6 +14,9 @@ export interface TaskProgress {
   message?: string;
   /** Requests deliberately skipped after exhausting timeout attempts; persists with task progress. */
   skippedRequests?: number;
+  skippedRecords?: number;
+  partial?: boolean;
+  collectionRanges?: QueryCollectionRange[];
 }
 
 export interface RuntimeTask<T = unknown> {

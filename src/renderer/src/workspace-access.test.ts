@@ -13,9 +13,21 @@ describe('licensed desktop navigation', () => {
     expect(workspaceAccess(human).canOpenPage('window-workload')).toBe(false);
     const street = status(['guangdong-hrss']); street.grant!.allowedMatters = { 'guangdong-hrss': ['startup-training'] };
     expect(workspaceAccess(street).hasHumanResourcesDashboard).toBe(false);
+    expect(workspaceAccess(street).canOpenPage('window-workload')).toBe(false);
+    street.grant!.allowWindowWorkload = true;
     expect(workspaceAccess(street).canOpenPage('window-workload')).toBe(true);
-    expect(workspaceAccess(status(['shenzhen-integrated-services'])).hasWindowWorkload).toBe(true);
+    const shenzhen = status(['shenzhen-integrated-services']); shenzhen.grant!.allowWindowWorkload = true;
+    expect(workspaceAccess(shenzhen).hasWindowWorkload).toBe(true);
     expect(workspaceAccess(status(['government-info'])).hasWindowWorkload).toBe(false);
+  });
+  it('removes the dashboard menu when its independent grant is revoked', () => {
+    const license = status(['guangdong-hrss']); license.grant!.allowedMatters = { 'guangdong-hrss': ['startup-training'] };
+    license.grant!.allowWindowWorkload = true;
+    const before = workspaceAccess(license, now); expect(before.hasWindowWorkload).toBe(true);
+    license.grant!.allowWindowWorkload = false;
+    const after = workspaceAccess(license, now); expect(after.resolvePage('window-workload')).toBe('home');
+    expect(after.permissionKey).not.toBe(before.permissionKey);
+    expect(after.canOpenMatter('guangdong-hrss', 'startup-training')).toBe(true);
   });
   it('ties publication tabs to the government grant without adding business-system entitlements', () => {
     const access = workspaceAccess(status(['government-info']), now);

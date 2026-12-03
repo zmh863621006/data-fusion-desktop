@@ -90,6 +90,7 @@ addColumn('admin_users', 'role', "TEXT NOT NULL DEFAULT 'admin'");
 addColumn('admin_users', 'enabled', 'INTEGER NOT NULL DEFAULT 1');
 addColumn('admin_users', 'password_policy_version', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('licenses', 'allowed_tools_json', "TEXT NOT NULL DEFAULT '[]'");
+addColumn('licenses', 'allow_window_workload', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('admin_sessions', 'id', 'TEXT');
 addColumn('admin_sessions', 'last_seen_at', 'INTEGER');
 addColumn('admin_sessions', 'ip_address', "TEXT NOT NULL DEFAULT ''");
@@ -315,6 +316,7 @@ const licenseGrant = (license, customer, deviceId) => {
     allowedMatters: scope.allowedMatters ?? undefined, allowedTools: scope.allowedTools,
     maxDevices: license.max_devices, deviceId, allowExport: Boolean(license.allow_export),
     allowAutoSync: Boolean(license.allow_auto_sync), allowAutoUpdate: license.mode === 'online' && Boolean(license.allow_auto_update),
+    allowWindowWorkload: scope.allowWindowWorkload,
   };
 };
 const all = (sql, ...params) => database.prepare(sql).all(...params);
@@ -685,15 +687,15 @@ async function api(request, response, url) {
       allowedMatters[systemId] = [...new Set(selected)];
     }
     if (body.mode !== 'online' && body.mode !== 'offline') return json(response, 400, { error: '激活模式无效' });
-    if (['allowExport','allowAutoSync','allowAutoUpdate'].some((key) => body[key] !== undefined && typeof body[key] !== 'boolean')) return json(response, 400, { error: '功能权限必须为布尔值' });
+    if (['allowExport','allowAutoSync','allowAutoUpdate','allowWindowWorkload'].some((key) => body[key] !== undefined && typeof body[key] !== 'boolean')) return json(response, 400, { error: '功能权限必须为布尔值' });
     const expiresAt = Number(body.expiresAt); if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) return json(response, 400, { error: '授权有效期无效' });
     const maxDevices = Number(body.maxDevices ?? 1); const id = randomUUID();
     if (!Number.isSafeInteger(maxDevices) || maxDevices < 1 || maxDevices > 100) return json(response, 400, { error: '最大设备数必须为 1–100 的整数' });
     if (body.mode === 'offline' && (maxDevices !== 1 || typeof body.deviceId !== 'string' || !/^[a-f0-9]{64}$/.test(body.deviceId))) return json(response, 400, { error: '离线授权为单设备授权，必须填写完整设备码' });
     // Store only validated systems/matters; do not sign unvalidated extra properties.
     const result = transaction(() => {
-    database.prepare(`INSERT INTO licenses(id,customer_id,mode,expires_at,allowed_systems_json,allowed_matters_json,allowed_tools_json,max_devices,allow_export,allow_auto_sync,allow_auto_update,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(id, customer.id, body.mode, expiresAt, JSON.stringify(systems), JSON.stringify(allowedMatters), JSON.stringify([...new Set(tools)]), maxDevices, body.allowExport ? 1 : 0, body.allowAutoSync ? 1 : 0, body.mode === 'online' && body.allowAutoUpdate ? 1 : 0, Date.now());
+    database.prepare(`INSERT INTO licenses(id,customer_id,mode,expires_at,allowed_systems_json,allowed_matters_json,allowed_tools_json,max_devices,allow_export,allow_auto_sync,allow_auto_update,allow_window_workload,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, customer.id, body.mode, expiresAt, JSON.stringify(systems), JSON.stringify(allowedMatters), JSON.stringify([...new Set(tools)]), maxDevices, body.allowExport ? 1 : 0, body.allowAutoSync ? 1 : 0, body.mode === 'online' && body.allowAutoUpdate ? 1 : 0, body.allowWindowWorkload ? 1 : 0, Date.now());
     const license = database.prepare('SELECT * FROM licenses WHERE id=?').get(id);
     if (body.mode === 'offline') {
       database.prepare('INSERT INTO devices(id,license_id,device_id,activated_at,last_seen_at) VALUES(?,?,?,?,?)').run(randomUUID(), id, body.deviceId, Date.now(), 0);
@@ -719,8 +721,8 @@ async function api(request, response, url) {
       const { before, after, changed } = prepareLicenseScope(database, toolCatalog, license, body);
       const requiresOfflineReissue = license.mode === 'offline' && changed;
       if (changed) {
-        database.prepare('UPDATE licenses SET allowed_systems_json=?,allowed_tools_json=?,allowed_matters_json=? WHERE id=?')
-          .run(JSON.stringify(after.allowedSystems), JSON.stringify(after.allowedTools), JSON.stringify(after.allowedMatters), license.id);
+        database.prepare('UPDATE licenses SET allowed_systems_json=?,allowed_tools_json=?,allowed_matters_json=?,allow_window_workload=? WHERE id=?')
+          .run(JSON.stringify(after.allowedSystems), JSON.stringify(after.allowedTools), JSON.stringify(after.allowedMatters), after.allowWindowWorkload ? 1 : 0, license.id);
         audit(user, 'license.scope_updated', 'license', license.id, { before, after, mode: license.mode, affectsAllBoundDevices: true, requiresOfflineReissue });
       }
       return { ok: true, changed, requiresOfflineReissue };

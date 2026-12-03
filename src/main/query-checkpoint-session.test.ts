@@ -20,6 +20,17 @@ describe('account-bound readonly checkpoints', () => {
       .toBe(checkpointSessionHash('guangdong-special-equipment', 'registration', { token: 'account-a', home: '/other' }));
     expect(hrss).toMatch(/^[a-f0-9]{64}$/); expect(hrss).not.toContain('account-a');
   });
+  it('binds verified monthly ledgers to their own credential family', () => {
+    const snapshot = { accessToken: 'access-a', trainingCookie: 'hz_zxzj=training-a', rawCookie: 'wgbt=a' };
+    const subsidy = checkpointSessionHash('guangdong-hrss', 'street-startup-employment-subsidy', snapshot);
+    expect(subsidy).not.toBeNull();
+    expect(subsidy).toBe(checkpointSessionHash('guangdong-hrss', 'street-startup-employment-subsidy', { ...snapshot, trainingCookie: 'different' }));
+    const training = checkpointSessionHash('guangdong-hrss', 'startup-training', snapshot);
+    expect(training).not.toBeNull(); expect(training).not.toBe(subsidy);
+    expect(training).toBe(checkpointSessionHash('guangdong-hrss', 'startup-training', { ...snapshot, accessToken: 'access-b' }));
+    expect(training).not.toBe(checkpointSessionHash('guangdong-hrss', 'startup-training', { ...snapshot, trainingCookie: 'training-b' }));
+    expect(checkpointSessionHash('guangdong-hrss', 'one-time-job-expansion-subsidy', snapshot)).toBeNull();
+  });
 
   it('continues complete days across irrelevant metadata changes but never across accounts', async () => {
     const store = await fixture();

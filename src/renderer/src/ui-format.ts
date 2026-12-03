@@ -2,8 +2,12 @@ import { publicationPlatform } from '../../core/publication/platforms';
 import { HAZCHEM_SYSTEM_ID, HAZCHEM_SYSTEM_NAME } from '../../plugins/shenzhen-hazardous-chemicals/catalog';
 import { EQUIPMENT_SYSTEM_ID } from '../../plugins/guangdong-special-equipment/catalog';
 import { FOOD_DRUG_SYSTEM_ID } from '../../plugins/guangdong-food-drug/catalog';
+import type { TaskProgress } from '../../core/tasks/engine';
+import { progressHasGaps } from '../../core/tasks/outcome';
 
-export const taskStatusLabel = (status: string): string => ({ queued: '排队中', running: '进行中', paused: '等待处理', completed: '已完成', failed: '失败', cancelled: '已取消' })[status] ?? status;
+export const taskStatusLabel = (status: string, progress?: TaskProgress): string => status === 'completed' && progress && progressHasGaps(progress)
+  ? progress.current > 0 ? '已完成·有跳过' : '已结束·未取得数据'
+  : ({ queued: '排队中', running: '进行中', paused: '等待处理', completed: '已完成', failed: '失败', cancelled: '已取消' })[status] ?? status;
 
 const systemNames: Record<string, string> = {
   'market-access': '市场准入', 'government-info': '政务综合',

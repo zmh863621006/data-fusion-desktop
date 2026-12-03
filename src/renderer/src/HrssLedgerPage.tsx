@@ -8,6 +8,7 @@ import { hrssTaskDateLabel } from '../../core/hrss/date-filters';
 import { BatchPageOptions, selectBatchOption, useCompletedBatches } from './useCompletedBatches';
 import { hasHandlingRecords, handlingCountLabel, hrssHandlingStatusLabel } from '../../core/hrss/handling-records';
 import { HrssHandlingRecords } from './HrssHandlingRecords';
+import { taskHasGaps } from '../../core/tasks/outcome';
 
 export interface HrssListColumn { key: string; label: string; sensitive?: boolean }
 interface Row { recordKey: string; data: Record<string, unknown>; updatedAt?: number; rowNo?: number }
@@ -41,7 +42,7 @@ export function HrssLedgerPage({ systemId, matterId, matterName, columns, defaul
   const batchPages = useCompletedBatches(systemId, matterId, batchId, revision, !preview);
   const { batches } = batchPages;
   const selectedBatch = batches.find(task => task.id === batchId);
-  const canExportEmptyPartial = Boolean(batchId && (selectedBatch?.progress.skippedRequests ?? 0) > 0);
+  const canExportEmptyPartial = Boolean(batchId && selectedBatch && taskHasGaps(selectedBatch));
   const [exportResult, setExportResult] = useState<ExportResult | null>(null);
   const [exporting, setExporting] = useState(false);
   const [historyRow, setHistoryRow] = useState<Row | null>(null);

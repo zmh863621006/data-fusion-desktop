@@ -77,5 +77,9 @@ export function LicenseScopePicker({ data, initial = emptyScope, value = emptySc
         {knownTools.get(tool) ?? `${tool}（已下线）`}
       </Checkbox>;
     })}{!tools.length && <span>暂无工具</span>}</fieldset>
+    <fieldset className="scope-tools"><legend>数据看板</legend><Checkbox checked={value.allowWindowWorkload === true} disabled={disabled}
+      onChange={event => onChange?.({ ...value, allowWindowWorkload: event.target.checked })}>窗口人员办件看板</Checkbox>
+      <p className="muted">单独授权后显示看板菜单，统计范围仍受业务系统和事项权限限制。</p>
+    </fieldset>
   </div>;
 }

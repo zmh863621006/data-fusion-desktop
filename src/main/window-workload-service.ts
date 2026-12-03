@@ -4,6 +4,7 @@ import type { StoredRecord } from '../core/storage/types';
 import { isHrssStreetMatter } from '../core/hrss/matter-scopes';
 import { buildWindowWorkload, normalizeWindowWorkloadFilters, type WindowWorkloadData, type WindowWorkloadScope } from '../core/hrss/window-workload';
 import { SHENZHEN_SYSTEM_ID, shenzhenRecordMatterId } from '../plugins/shenzhen-integrated-services/catalog';
+import { assertFeatureLicensed } from '../core/license/gate';
 
 export interface WindowWorkloadPreview extends WindowWorkloadData {
   cases: Array<WindowWorkloadData['cases'][number] & { historyTruncated?: boolean }>;
@@ -17,10 +18,11 @@ type ReadScope = { systemId: string; matterId: string; recordMatterId: string };
 export interface WindowWorkloadDependencies {
   grant(): Promise<LicenseGrant | null>;
   matters(systemId: string): readonly BusinessMatter[];
-  read(scopes: readonly ReadScope[]): Promise<{ records: StoredRecord[]; coverage: Array<Pick<WindowWorkloadScope, 'systemId' | 'matterId' | 'hasData' | 'lastSuccessAt' | 'queryRange'>> }>;
+  read(scopes: readonly ReadScope[]): Promise<{ records: StoredRecord[]; coverage: Array<Pick<WindowWorkloadScope, 'systemId' | 'matterId' | 'hasData' | 'lastSuccessAt' | 'queryRange' | 'collectionRanges'>> }>;
 }
 export const windowWorkloadPermissionKey = (grant: LicenseGrant) => JSON.stringify([grant.licenseId,
-  [...grant.allowedSystems].sort(), Object.entries(grant.allowedMatters ?? {}).map(([id, ids]) => [id, [...ids].sort()]).sort()]);
+  [...grant.allowedSystems].sort(), Object.entries(grant.allowedMatters ?? {}).map(([id, ids]) => [id, [...ids].sort()]).sort(),
+  grant.allowWindowWorkload === true, Boolean(grant.allowExport)]);
 
 /** This service never logs in, queries source sites or trusts renderer-provided authorization scopes. */
 export class WindowWorkloadService {
@@ -29,6 +31,7 @@ export class WindowWorkloadService {
   private async activeGrant() {
     const grant = await this.dependencies.grant();
     if (!grant || grant.expiresAt <= Date.now()) throw new Error('LICENSE_REQUIRED: 请激活有效授权后查看窗口办件看板');
+    assertFeatureLicensed(grant, 'window-workload');
     return grant;
   }
 

@@ -21,6 +21,12 @@ export interface QueryFieldSchema {
   defaultValue?: unknown;
 }
 
+export interface QueryCollectionRange {
+  startDate: string;
+  endDate: string;
+  partial?: boolean;
+}
+
 export interface QueryPage<T = Record<string, unknown>> {
   rows: T[];
   page: number;
@@ -30,6 +36,10 @@ export interface QueryPage<T = Record<string, unknown>> {
   undatedExcludedCount?: number;
   /** Requests skipped after exhausting timeout retries; returned rows may omit those pages/cases. */
   skippedRequestCount?: number;
+  /** Source rows that could not be safely identified or enriched; successful rows remain usable. */
+  skippedRecordCount?: number;
+  /** Actual processed date segments, retaining partial segments instead of claiming complete coverage. */
+  collectionRanges?: QueryCollectionRange[];
 }
 
 export interface QueryContext {
@@ -68,6 +78,9 @@ export interface BusinessMatter<T = Record<string, unknown>> {
   /** A catalogued matter can be browsed before its remote query is available. */
   queryAvailable?: false;
   createDefaultContext?(): QueryContext;
+
+  /** Trusted preparation before the runtime binds any session-dependent query checkpoint. */
+  prepareQuery?(context: QueryContext): Promise<void>;
 
   /** Fields that uniquely identify one business record locally. */
   uniqueKey: string[];

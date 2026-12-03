@@ -112,6 +112,23 @@ describe('batch return registration and authorization',()=>{
     loggedIn=false;await expect(service.resumeTask(first.taskIds[0])).rejects.toMatchObject({code:'SYSTEM_LOGIN_REQUIRED'});
     loggedIn=true;grant.allowedMatters={[systemId]:['second']};await expect(service.resumeTask(first.taskIds[0])).rejects.toThrow();expect(execute).toHaveBeenCalledTimes(1);
   });
+  it('lets users optionally supplement a completed task with gaps without replaying completed peers', async()=>{
+    execute.mockImplementation(async(_system,matter,context)=>{
+      context.report({ current: 1, total: 1, ...(matter==='first'?{skippedRecords:1,partial:true}:{}) });
+      return { total: 1 };
+    });
+    const first=await service.submit(systemId,input());await until(()=>first.taskIds.every(id=>tasks.get(id)?.status==='completed'));await tick();
+    const supplement=await service.retryFailed(systemId,first.batchId);expect(supplement.count).toBe(1);
+    await until(()=>tasks.get(supplement.taskIds[0])?.status==='completed');await tick();
+    expect(execute.mock.calls.filter(call=>call[1]==='second')).toHaveLength(1);
+    const single=await service.resumeTask(first.taskIds[0]);expect(single.taskId).not.toBe(first.taskIds[0]);
+    expect((await store.getTask(first.taskIds[0]))?.progress.partial).toBe(true);
+  });
+  it('does not treat an inconclusive login check as a confirmed sign-out',async()=>{
+    plugin.getSessionState=async()=>({systemId,status:'unverified'});
+    await expect(service.submit(systemId,input())).rejects.toMatchObject({code:'REMOTE_REQUEST_FAILED',details:{reason:'SESSION_UNVERIFIED'}});
+    expect(tasks.list()).toEqual([]);expect(execute).not.toHaveBeenCalled();
+  });
 
   it('pauses only the expired source and resumes pending work after authentication',async()=>{
     execute.mockImplementationOnce(async()=>{loggedIn=false;throw new AppError('SESSION_EXPIRED','会话失效');});

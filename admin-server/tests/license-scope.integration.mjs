@@ -322,10 +322,27 @@ test('scope audit records exact before/after permissions but no activation crede
   const events = f.auditRows(l.id); assert.equal(events.length, 1);
   assert.equal(events[0].target_type, 'license'); assert.equal(events[0].target_id, l.id);
   const metadata = JSON.parse(events[0].metadata_json);
-  assert.deepEqual(metadata.before, before); assert.deepEqual(metadata.after, after);
+  assert.deepEqual(metadata.before, { ...before, allowWindowWorkload: false }); assert.deepEqual(metadata.after, { ...after, allowWindowWorkload: false });
   assert.equal(JSON.stringify(metadata).includes(l.activationCode), false);
   assert.equal(/password|signature|code_hash|activationCode|offlineKey/.test(JSON.stringify(metadata)), false);
   result = await f.update(l.id, after);
   assert.equal(result.status, 200); assert.equal(result.body.changed, false);
   assert.equal(f.auditRows(l.id).length, 1);
+});
+
+test('window workload is a separate signed flag, defaults off and can be granted or revoked without changing business scope', async t => {
+  const f = await fixture(t), l = await f.license(), device = '9'.repeat(64);
+  const activation = await f.activate(l.activationCode, device); assert.equal(activation.status, 200);
+  assert.equal(f.grant(activation.body).allowWindowWorkload, false);
+  const scope = f.scope(l.id), before = { ...f.row(l.id) };
+  for (const bad of ['true', 1, null]) assert.equal((await f.update(l.id, { ...scope, allowWindowWorkload: bad })).status, 400);
+  const changed = await f.update(l.id, { ...scope, allowWindowWorkload: true }, { expectedScope: { ...scope, allowWindowWorkload: false } });
+  assert.equal(changed.status, 200); assert.equal(changed.body.changed, true);
+  const refreshed = await f.refresh(l.id, device, activation.body); assert.equal(f.grant(refreshed.body).allowWindowWorkload, true);
+  const after = { ...f.row(l.id) }; delete before.allow_window_workload; delete after.allow_window_workload; assert.deepEqual(after, before);
+  assert.equal((await f.update(l.id, { ...scope, allowWindowWorkload: false }, { expectedScope: { ...scope, allowWindowWorkload: false } })).status, 409);
+  // A pre-feature admin client omitting the field must preserve the current independent permission.
+  assert.equal((await f.update(l.id, scope)).status, 200); assert.equal(f.row(l.id).allow_window_workload, 1);
+  assert.equal((await f.update(l.id, { ...scope, allowWindowWorkload: false }, { expectedScope: { ...scope, allowWindowWorkload: true } })).status, 200);
+  assert.equal(f.grant((await f.refresh(l.id, device, activation.body)).body).allowWindowWorkload, false);
 });

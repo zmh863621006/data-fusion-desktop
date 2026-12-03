@@ -2,9 +2,12 @@ import { createHash } from 'node:crypto';
 import { AppError } from '../core/errors/app-error';
 import type { QueryCheckpointStore } from '../core/query/checkpoints';
 import type { QueryCheckpoint } from '../core/query/types';
+import { HRSS_MATTER_BY_ID } from '../plugins/guangdong-hrss/catalog';
 
 const credentialField = (systemId: string, matterId: string) => systemId === 'guangdong-special-equipment' ? 'token'
-  : systemId === 'guangdong-hrss' && matterId === 'unemployment' ? 'accessToken' : null;
+  : systemId !== 'guangdong-hrss' ? null
+  : matterId === 'startup-training' ? 'trainingCookie'
+  : HRSS_MATTER_BY_ID.get(matterId)?.sources.some(source => source.pagination !== 'wgbt') ? 'accessToken' : null;
 
 /** Only the credential actually sent by this matter identifies its read scope. */
 export function checkpointSessionHash(systemId: string, matterId: string, snapshot: unknown): string | null {

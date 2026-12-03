@@ -5,8 +5,13 @@ import { taskProgressPercent, taskStatusLabel } from './ui-format';
 
 describe('desktop presentation helpers', () => {
   it('keeps unknown statuses visible and localizes all existing task states', () => {
-    expect(['queued', 'running', 'completed', 'failed', 'cancelled'].map(taskStatusLabel)).toEqual(['排队中', '进行中', '已完成', '失败', '已取消']);
+    expect(['queued', 'running', 'completed', 'failed', 'cancelled'].map(status => taskStatusLabel(status))).toEqual(['排队中', '进行中', '已完成', '失败', '已取消']);
     expect(taskStatusLabel('future-status')).toBe('future-status');
+  });
+  it('keeps skipped-data results usable while making an unconfirmed zero distinct from a real empty batch', () => {
+    expect(taskStatusLabel('completed', { current: 12, partial: true, skippedRecords: 1 })).toBe('已完成·有跳过');
+    expect(taskStatusLabel('completed', { current: 0, skippedRequests: 1 })).toBe('已结束·未取得数据');
+    expect(taskStatusLabel('completed', { current: 0 })).toBe('已完成');
   });
   it('only reports a percentage when a denominator is actually known', () => {
     expect(taskProgressPercent({ current: 30 }, 'running')).toBeUndefined();

@@ -58,12 +58,12 @@ void app.whenReady().then(async () => {
         const frame=document.createElement('iframe');frame.src=menu.prefix+menu.url+'?_modulePartId_='+menu.id+'&synthetic-sso=fixture';document.body.appendChild(frame);
       }};
     </script>`;
-    const source = `<div>本地合成子系统</div><script>
+    const source = `<div>本地合成子系统</div>${path.startsWith('/ZXZJ/')?'<form name="editform"><input name="BAE001" value="163374"></form>':''}<script>
       window.addEventListener('beforeunload',()=>navigator.sendBeacon('/logout-beacon','synthetic'));
       window.addEventListener('unload',()=>navigator.sendBeacon('/logout-beacon','synthetic'));
       ${path.startsWith('/employment/') ? "fetch('/employment/main/rest/bootstrap',{headers:{'Access-Token':'synthetic-access-token'}})" :
         path.startsWith('/WGBT/') ? "document.cookie='WGBT_SESSION=synthetic; Path=/WGBT/; Secure';fetch('/WGBT/session-check')" :
-        "document.cookie='hz_zxzj=synthetic; Path=/ZXZJ/; Secure'"}
+        "var WHEREKEY='synthetic-query';var headtoken='hz_zxzj';document.cookie='hz_zxzj=synthetic; Path=/ZXZJ/; Secure'"}
     </script>`;
     response.setHeader('Content-Type', 'text/html; charset=utf-8'); response.end(path.startsWith('/portal/') ? portal : source);
   });

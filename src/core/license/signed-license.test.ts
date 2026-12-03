@@ -1,7 +1,7 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { verifySignedLicense, type SignedLicenseEnvelope } from './signed-license';
-import { assertSystemLicensed } from './gate';
+import { assertFeatureLicensed, assertSystemLicensed } from './gate';
 
 function signedEnvelope(overrides: Record<string, unknown> = {}) {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -25,6 +25,16 @@ describe('verifySignedLicense', () => {
   it('accepts a valid signed grant', () => {
     const { envelope, publicKey } = signedEnvelope();
     expect(verifySignedLicense(envelope, publicKey).licenseId).toBe('license-1');
+  });
+  it('requires a separate signed boolean for the window dashboard without expanding an old license', () => {
+    for (const flag of [undefined, false, true]) {
+      const { envelope, publicKey } = signedEnvelope({ allowWindowWorkload: flag });
+      const grant = verifySignedLicense(envelope, publicKey);
+      if (flag === true) expect(() => assertFeatureLicensed(grant, 'window-workload')).not.toThrow();
+      else expect(() => assertFeatureLicensed(grant, 'window-workload')).toThrow('LICENSE_FEATURE_DENIED');
+    }
+    const bad = signedEnvelope({ allowWindowWorkload: 'true' });
+    expect(() => verifySignedLicense(bad.envelope, bad.publicKey)).toThrow('授权看板权限');
   });
 
   it.each([null, {}, { 'demo-system': null }])('restores an old all-matters grant and keeps the signed system boundary', allowedMatters => {

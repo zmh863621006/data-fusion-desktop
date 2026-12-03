@@ -154,17 +154,22 @@ describe('街道办列表筛选与办理记录回流',()=>{
     expect(result.rows[200]).toMatchObject({applyBh:'A',handlingRecordCount:0,handlingRecordStatus:'collected'});
     expect(requestHandlingRecords).toHaveBeenCalledTimes(1);
   });
-  it('still rejects duplicate pending business keys',async()=>{
+  it('deduplicates pending business keys without extra handling requests or a missing-data flag',async()=>{
     const request=vi.fn(async()=>({total:2,rows:[pending('P'),pending('P')]}));
     const requestHandlingRecords=vi.fn();
-    await expect(queryHrssLedger({request,requestHandlingRecords},matter(),selected,now)).rejects.toThrow('重复业务编号');
+    const result=await queryHrssLedger({request,requestHandlingRecords},matter(),selected,now);
+    expect(result.total).toBe(1);expect(result.skippedRecordCount).toBeUndefined();
+    expect(result.collectionRanges?.some(range=>range.partial)).toBe(false);
     expect(requestHandlingRecords).not.toHaveBeenCalled();
   });
-  it('does not treat a failed or partial handling query as a successful batch',async()=>{
+  it('skips a failed or incomplete handling case while retaining other complete cases',async()=>{
     const request=vi.fn(async()=>({total:2,rows:[active('A'),active('B')]}));
     const failed=vi.fn().mockResolvedValueOnce({total:1,rows:[handling('L1')]}).mockRejectedValueOnce(new Error('源系统办理记录暂不可用'));
-    await expect(queryHrssLedger({request,requestHandlingRecords:failed},matter(),selected,now)).rejects.toThrow('源系统办理记录暂不可用');
-    await expect(queryHrssLedger({request,requestHandlingRecords:vi.fn(async()=>({total:2,rows:[handling('L1')]}))},matter(),selected,now)).rejects.toThrow('办理记录分页条数');
+    const result=await queryHrssLedger({request,requestHandlingRecords:failed},matter(),selected,now);
+    expect(result).toMatchObject({total:1,skippedRecordCount:1,collectionRanges:[{partial:true}]});
+    expect(result.rows[0]).toMatchObject({applyBh:'A',handlingRecordCount:1});
+    const incomplete=await queryHrssLedger({request,requestHandlingRecords:vi.fn(async()=>({total:2,rows:[handling('L1')]}))},matter(),selected,now);
+    expect(incomplete).toMatchObject({total:0,rows:[],skippedRecordCount:2,collectionRanges:[{partial:true}]});
   });
   it('checks cancellation immediately after a handling response',async()=>{
     const controller=new AbortController();
@@ -299,21 +304,28 @@ describe('完整分页、稳定键与取消',()=>{
     expect(first.rows.every(r=>/^[a-f0-9]{64}$/.test(String(r.recordKey)))).toBe(true);
     expect(progress).toHaveBeenLastCalledWith(expect.objectContaining({current:201,total:201}));
   });
-  it('fails the complete query if any page is short or totals change',async()=>{
+  it('retains successful pages when page sizes or totals fluctuate',async()=>{
     const matter=definition('job-seeking-startup-subsidy');
-    await expect(queryHrssLedger({request:vi.fn(async()=>({total:201,rows:[raw('A')]}))},matter,context,now)).rejects.toThrow('分页条数');
+    const short=await queryHrssLedger({request:vi.fn(async()=>({total:201,rows:[raw('A')]}))},matter,context,now);
+    expect(short).toMatchObject({total:1,collectionRanges:[{partial:true}]});
     const request=vi.fn().mockResolvedValueOnce({total:201,rows:Array.from({length:200},(_,i)=>raw(`A-${i}`))}).mockResolvedValueOnce({total:202,rows:[raw('B')]});
-    await expect(queryHrssLedger({request},matter,context,now)).rejects.toThrow('总数发生变化');
+    const changed=await queryHrssLedger({request},matter,context,now);
+    expect(changed).toMatchObject({total:201,collectionRanges:[{partial:true}]});
   });
-  it('rejects repeated pages and conflicting business identifiers',async()=>{
+  it('stops repeated pages and keeps the latest fields for an ordinary repeated business key',async()=>{
     const matter=definition('job-seeking-startup-subsidy');const records=Array.from({length:200},(_,i)=>raw(`A-${i}`));
-    await expect(queryHrssLedger({request:vi.fn(async()=>({total:400,rows:records}))},matter,context,now)).rejects.toThrow('重复分页');
-    await expect(queryHrssLedger({request:vi.fn(async()=>({total:2,rows:[raw('A'),{...raw('A'),aab004:'另一单位'}]}))},matter,context,now)).rejects.toThrow('重复业务编号');
+    const request=vi.fn(async()=>({total:400,rows:records}));
+    expect(await queryHrssLedger({request},matter,context,now)).toMatchObject({total:200,collectionRanges:[{partial:true}]});
+    expect(request).toHaveBeenCalledTimes(2);
+    const repeated=await queryHrssLedger({request:vi.fn(async()=>({total:2,rows:[raw('A'),{...raw('A'),aab004:'另一单位'}]}))},matter,context,now);
+    expect(repeated.total).toBe(1);expect(repeated.rows[0].unitName).toBe('另一单位');
+    expect(repeated.skippedRecordCount).toBeUndefined();
   });
-  it('rejects a duplicated key on a different, otherwise new page',async()=>{
+  it('merges a duplicated key on a different page without rejecting the earlier results',async()=>{
     const first=Array.from({length:200},(_,i)=>raw(`A-${i}`));
     const request=vi.fn().mockResolvedValueOnce({total:201,rows:first}).mockResolvedValueOnce({total:201,rows:[raw('A-10')]});
-    await expect(queryHrssLedger({request},definition('job-seeking-startup-subsidy'),context,now)).rejects.toThrow('重复业务编号');
+    const result=await queryHrssLedger({request},definition('job-seeking-startup-subsidy'),context,now);
+    expect(result.total).toBe(200);expect(result.skippedRecordCount).toBeUndefined();
   });
   it('checks cancellation before a request and after every response',async()=>{
     const controller=new AbortController();controller.abort();const request=vi.fn();
@@ -466,5 +478,146 @@ describe('人社超时重试耗尽后继续有效请求',()=>{
       await expect(queryHrssLedger({request},definition('unemployment'),{...context,filters:{startDate:'2026-11-02',endDate:'2026-11-02'}},now)).rejects.toBe(error);
       expect(request).toHaveBeenCalledTimes(1);
     }
+  });
+});
+
+describe('人社自动分月与少量缺项保留',()=>{
+  const selection=(startDate:string,endDate:string)=>({...context,filters:{startDate,endDate}});
+  const partialProgress=()=>vi.fn();
+  it('splits an interval at month boundaries, including a leap February, in chronological serial order',async()=>{
+    let active=0,maxActive=0;
+    const request=vi.fn(async(_source:HrssListSource,params:Record<string,unknown>)=>{
+      active++;maxActive=Math.max(maxActive,active);await Promise.resolve();active--;
+      return {total:1,rows:[{...raw(String(params.adc705Begin)),adc705:params.adc705Begin}]};
+    });
+    const result=await queryHrssLedger({request},definition('job-seeking-startup-subsidy'),selection('2024-01-17','2024-03-04'),now);
+    expect(request.mock.calls.map(([,params])=>[params.adc705Begin,params.adc705End])).toEqual([
+      ['2024-01-17','2024-01-31'],['2024-02-01','2024-02-29'],['2024-03-01','2024-03-04'],
+    ]);
+    expect(maxActive).toBe(1);expect(result.total).toBe(3);
+    expect(result.collectionRanges).toEqual([
+      {startDate:'2024-01-17',endDate:'2024-01-31'},{startDate:'2024-02-01',endDate:'2024-02-29'},{startDate:'2024-03-01',endDate:'2024-03-04'},
+    ]);
+  });
+  it.each([
+    ['employment-difficulty-recognition','cdc138Begin','cdc138End'],
+    ['street-employment-difficulty-recognition','cdc138Begin','cdc138End'],
+    ['youth-internship-unit','cdc111Start','cdc111End'],
+  ])('preserves the verified date parameter names for %s while splitting December and January',async(id,begin,end)=>{
+    const request=vi.fn(async(_source:HrssListSource,_params:Record<string,unknown>)=>({total:0,rows:[]}));
+    const result=await queryHrssLedger({request},definition(id),selection('2025-12-20','2026-01-03'),now);
+    expect(result.collectionRanges).toHaveLength(2);
+    const sources=definition(id).sources.length;
+    expect(request.mock.calls.slice(0,sources).every(([,params])=>params[begin]==='2025-12-20'&&params[end]==='2025-12-31')).toBe(true);
+    expect(request.mock.calls.slice(sources).every(([,params])=>params[begin]==='2026-01-01'&&params[end]==='2026-01-03')).toBe(true);
+  });
+  it('retains the internship registration and tracking source-specific dates',async()=>{
+    const request=vi.fn(async(_source:HrssListSource,_params:Record<string,unknown>)=>({total:0,rows:[]}));
+    await queryHrssLedger({request},definition('youth-internship-agreement'),selection('2026-01-25','2026-02-03'),now);
+    expect(request.mock.calls.map(([source,params])=>[source.id,params.cdc111Start??params.bae062s,params.cdc111End??params.bae062e])).toEqual([
+      ['review','2026-01-25','2026-01-31'],['registration','2026-01-25','2026-01-31'],
+      ['review','2026-02-01','2026-02-03'],['registration','2026-02-01','2026-02-03'],
+    ]);
+    request.mockClear();
+    await queryHrssLedger({request},definition('graduate-tracking-service'),selection('2026-01-25','2026-02-03'),now);
+    expect(request.mock.calls.map(([,params])=>params.bae003)).toEqual([
+      ['2026-01-25 00:00:00','2026-01-31 23:59:59'],['2026-02-01 00:00:00','2026-02-03 23:59:59'],
+    ]);
+  });
+  it.each(['poverty-alleviation-personnel','one-time-job-expansion-subsidy'])('does not repeat or invent date conditions for the unverified-date %s list',async id=>{
+    const request=vi.fn(async(_source:HrssListSource,_params:Record<string,unknown>)=>({total:0,rows:[]}));
+    const result=await queryHrssLedger({request},definition(id),selection('2025-01-01','2026-03-01'),now);
+    expect(request).toHaveBeenCalledOnce();expect(result.collectionRanges).toBeUndefined();
+    expect(request.mock.calls[0][1]).not.toHaveProperty('startDate');expect(request.mock.calls[0][1]).not.toHaveProperty('adc705Begin');
+  });
+  it('uses each month in both native training query conditions with one independent initialization',async()=>{
+    const training=definition('startup-training'),session={organizationId:'163374',whereKey:'fixture-key',csrfToken:'fixture-csrf'};
+    const requestTrainingList=vi.fn(async(_params:Record<string,unknown>)=>({total:0,rows:[]}));
+    const prepareTrainingSession=vi.fn(async()=>session);
+    await queryHrssLedger({request:vi.fn(),prepareTrainingSession,requestTrainingList},training,selection('2026-01-25','2026-02-03'),now);
+    expect(prepareTrainingSession).toHaveBeenCalledOnce();
+    expect(requestTrainingList.mock.calls.map(([params])=>params)).toEqual([
+      buildTrainingListParameters(training.sources[0],1,'2026-01-25','2026-01-31',session),
+      buildTrainingListParameters(training.sources[1],1,'2026-01-25','2026-01-31',session),
+      buildTrainingListParameters(training.sources[0],1,'2026-02-01','2026-02-03',session),
+      buildTrainingListParameters(training.sources[1],1,'2026-02-01','2026-02-03',session),
+    ]);
+  });
+  it('merges source boundary overlap across months without counting it as missing data',async()=>{
+    const request=vi.fn(async(_source:HrssListSource,params:Record<string,unknown>)=>({total:1,rows:[{...raw('SAME'),aab004:params.adc705Begin==='2026-01-01'?'旧字段':'最新字段'}]}));
+    const result=await queryHrssLedger({request},definition('job-seeking-startup-subsidy'),selection('2026-01-01','2026-02-28'),now);
+    expect(result.total).toBe(1);expect(result.rows[0].unitName).toBe('最新字段');expect(result.skippedRecordCount).toBeUndefined();
+    expect(result.collectionRanges?.some(range=>range.partial)).toBe(false);
+  });
+  it('keeps one source-id case when its missing application number is assigned in a later month',async()=>{
+    const street=definition('street-startup-employment-subsidy');
+    const request=vi.fn(async(_source:HrssListSource,params:Record<string,unknown>)=>({total:1,rows:[{...raw('APPLICATION'),bce097:params.adc705Begin==='2026-01-01'?'':'ASSIGNED',bbe955:'02',bbe955Name:'待受理',bzd417:'SOURCE-CASE'}]}));
+    const result=await queryHrssLedger({request},street,selection('2026-01-01','2026-02-28'),now);
+    expect(result.total).toBe(1);expect(result.rows[0]).toMatchObject({applyBh:'ASSIGNED',sourceBusinessId:'SOURCE-CASE'});
+    const first=projectHrssListRecord(street,street.sources[0],{...raw('APPLICATION'),bce097:'',bzd417:'SOURCE-CASE'});
+    expect(result.rows[0].recordKey).toBe(first.recordKey);expect(result.skippedRecordCount).toBeUndefined();
+    expect(result.collectionRanges?.some(range=>range.partial)).toBe(false);
+  });
+  it('skips an individual unusable row, retaining valid neighbors and a light final partial message',async()=>{
+    const progress=partialProgress();
+    const request=vi.fn(async()=>({total:3,rows:[raw('A'),{},raw('B')]}));
+    const result=await queryHrssLedger({request},definition('job-seeking-startup-subsidy'),{...selection('2026-01-01','2026-01-31'),onProgress:progress},now);
+    expect(result.rows.map(row=>row.applyBh)).toEqual(['A','B']);expect(result.skippedRecordCount).toBe(1);
+    expect(result.collectionRanges).toEqual([{startDate:'2026-01-01',endDate:'2026-01-31',partial:true}]);
+    expect(progress.mock.lastCall?.[0].message).toContain('日期分段存在少量缺项');
+  });
+  it('stops a repeated page within one month and still processes the following month',async()=>{
+    const first=Array.from({length:200},(_,index)=>raw('JAN-'+index));
+    const request=vi.fn(async(_source:HrssListSource,params:Record<string,unknown>)=>params.adc705Begin==='2026-01-01'?{total:1000,rows:first}:{total:1,rows:[raw('FEB') ]});
+    const result=await queryHrssLedger({request},definition('job-seeking-startup-subsidy'),selection('2026-01-01','2026-02-28'),now);
+    expect(result.total).toBe(201);expect(request).toHaveBeenCalledTimes(3);
+    expect(result.collectionRanges).toEqual([{startDate:'2026-01-01',endDate:'2026-01-31',partial:true},{startDate:'2026-02-01',endDate:'2026-02-28'}]);
+  });
+  it.each([
+    new AppError('SESSION_EXPIRED','已退出'),new AppError('SYSTEM_LOGIN_REQUIRED','会话未就绪'),
+    new AppError('REMOTE_REQUEST_FAILED','权限不足',{reason:'HRSS_ACCESS_DENIED',httpStatus:403}),
+    new AppError('REMOTE_REQUEST_FAILED','人社会话切换',{reason:'HRSS_SESSION_CHANGED'}),
+    new AppError('REMOTE_RATE_LIMITED','请求受限'),
+  ])('stops rather than hiding a real authorization, session or rate failure: $code',async error=>{
+    const street=definition('street-startup-employment-subsidy');
+    const request=vi.fn(async()=>({total:1,rows:[{...raw('A'),bzd417:'CASE-A',bbe955:'03',bbe955Name:'待审核'}]}));
+    const requestHandlingRecords=vi.fn(async()=>{throw error;});
+    await expect(queryHrssLedger({request,requestHandlingRecords},street,selection('2026-01-01','2026-02-28'),now)).rejects.toBe(error);
+    expect(request).toHaveBeenCalledOnce();expect(requestHandlingRecords).toHaveBeenCalledOnce();
+  });
+  it('retains an earlier complete history when a later overlapping observation cannot fetch its history',async()=>{
+    const street=definition('street-startup-employment-subsidy');
+    const request=vi.fn(async(_source:HrssListSource,params:Record<string,unknown>)=>({total:1,rows:[{...raw('SAME'),aab004:String(params.adc705Begin),bzd417:'CASE-A',bbe955:'03',bbe955Name:'待审核'}]}));
+    const requestHandlingRecords=vi.fn().mockResolvedValueOnce({total:1,rows:[{bae046Name:'原办理人员',bee071:'原始完整意见'}]}).mockRejectedValueOnce(new Error('后续记录暂不可用'));
+    const result=await queryHrssLedger({request,requestHandlingRecords},street,selection('2026-01-01','2026-02-28'),now);
+    expect(result.total).toBe(1);expect(result.skippedRecordCount).toBe(1);
+    expect(result.rows[0]).toMatchObject({unitName:'2026-01-01',handlingRecords:[{operator:'原办理人员',opinion:'原始完整意见'}]});
+  });
+  it('resumes completed months after a later real failure and never checkpoints a partial month',async()=>{
+    const saved=new Map<string,Record<string,unknown>[]>(),checkpoint={load:vi.fn(async(key:string)=>structuredClone(saved.get(key)??null)),save:vi.fn(async(key:string,rows:readonly Record<string,unknown>[])=>{saved.set(key,structuredClone([...rows]));})};
+    const selectionWithCheckpoint={...selection('2026-01-01','2026-03-31'),checkpoint};
+    const request=vi.fn(async(_source:HrssListSource,params:Record<string,unknown>):Promise<{total:number;rows:Record<string,unknown>[]}>=>{
+      if(params.adc705Begin==='2026-02-01')throw new AppError('SESSION_EXPIRED','退出登录');
+      return {total:1,rows:[raw(String(params.adc705Begin))]};
+    });
+    await expect(queryHrssLedger({request},definition('job-seeking-startup-subsidy'),selectionWithCheckpoint,now)).rejects.toMatchObject({code:'SESSION_EXPIRED'});
+    expect([...saved.keys()]).toEqual(['2026-01-01']);
+    request.mockReset().mockImplementation(async(_source:HrssListSource,params:Record<string,unknown>)=>({total:1,rows:[raw(String(params.adc705Begin))]}));
+    const result=await queryHrssLedger({request},definition('job-seeking-startup-subsidy'),selectionWithCheckpoint,now);
+    expect(result.total).toBe(3);expect(request.mock.calls.map(([,params])=>params.adc705Begin)).toEqual(['2026-02-01','2026-03-01']);
+    saved.clear();request.mockReset().mockImplementation(async(_source:HrssListSource,params:Record<string,unknown>)=>params.adc705Begin==='2026-01-01'?{total:2,rows:[raw('JAN'),{}]}:{total:0,rows:[]});
+    await queryHrssLedger({request},definition('job-seeking-startup-subsidy'),{...selection('2026-01-01','2026-02-28'),checkpoint},now);
+    expect([...saved.keys()]).toEqual(['2026-02-01']);
+  });
+  it('caps all logical requests, returning preserved data and marking unprocessed date ranges partial',async()=>{
+    const request=vi.fn(async()=>({total:0,rows:[]}));
+    const result=await queryHrssLedger({request},definition('youth-internship-unit'),selection('1600-01-01','2016-12-31'),now);
+    expect(request).toHaveBeenCalledTimes(10000);expect(result.total).toBe(0);expect(result.collectionRanges?.some(range=>range.partial)).toBe(true);
+  },15000);
+  it('does not discard the accepted part of an oversized response when the record protection limit is reached',async()=>{
+    const request=vi.fn(async()=>({total:200001,rows:Array.from({length:200001},()=>raw('SAME'))}));
+    const result=await queryHrssLedger({request},definition('job-seeking-startup-subsidy'),selection('2026-01-01','2026-02-28'),now);
+    expect(request).toHaveBeenCalledOnce();expect(result.total).toBe(1);expect(result.skippedRecordCount).toBe(199801);
+    expect(result.collectionRanges?.every(range=>range.partial)).toBe(true);
   });
 });
