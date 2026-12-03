@@ -7,6 +7,16 @@ const status = (systems: string[], tools: string[] = []): LicenseStatus => ({ st
   grant: { licenseId: 'test-license', expiresAt: now + 60_000, allowedSystems: systems, allowedTools: tools } });
 
 describe('licensed desktop navigation', () => {
+  it('separates list-only human resources from the cross-system window dashboard', () => {
+    const human = status(['guangdong-hrss']); human.grant!.allowedMatters = { 'guangdong-hrss': ['unemployment'] };
+    expect(workspaceAccess(human).hasHumanResourcesDashboard).toBe(true);
+    expect(workspaceAccess(human).canOpenPage('window-workload')).toBe(false);
+    const street = status(['guangdong-hrss']); street.grant!.allowedMatters = { 'guangdong-hrss': ['startup-training'] };
+    expect(workspaceAccess(street).hasHumanResourcesDashboard).toBe(false);
+    expect(workspaceAccess(street).canOpenPage('window-workload')).toBe(true);
+    expect(workspaceAccess(status(['shenzhen-integrated-services'])).hasWindowWorkload).toBe(true);
+    expect(workspaceAccess(status(['government-info'])).hasWindowWorkload).toBe(false);
+  });
   it('ties publication tabs to the government grant without adding business-system entitlements', () => {
     const access = workspaceAccess(status(['government-info']), now);
     expect(access.canOpenSourceTab('nanshan-publicity')).toBe(true);

@@ -32,7 +32,7 @@ export function createGuangdongHrssPlugin(options:HrssClientOptions={}):Business
   let initialized=false;
   return {
     id:HRSS_SYSTEM_ID,name:'广东省集中式人力资源和社会保障一体化门户系统',version:'0.1.0',
-    description:'就业、补贴和街道办业务台账。',workspaceMode:'list-ledger',loginMode:'embedded',auth,
+    description:'人资列表台账与街道办办件、办理记录。',workspaceMode:'list-ledger',loginMode:'embedded',auth,
     loginPage:{url:HRSS_LOGIN_URL,partition:HRSS_PARTITION,allowedOrigin:HRSS_ORIGIN,
       // Only a successful navigation to the configured SSO login page confirms sign-out.
       onLoginPageChange:visible=>{if(visible)bootstrap.cancel();client.setLoginVisible(visible);},
@@ -41,7 +41,8 @@ export function createGuangdongHrssPlugin(options:HrssClientOptions={}):Business
     sessionRecovery:{snapshot:()=>client.exportSession(),restore:value=>client.restoreSession(value),validate:signal=>client.validateSession(signal),homeUrl:()=>HRSS_HOME_URL},
     matters:[...HRSS_MATTER_DEFINITIONS.map<BusinessMatter>(definition=>({
       id:definition.id,name:definition.name,departmentId:definition.departmentId,departmentName:definition.departmentName,departmentOrder:definition.departmentOrder,matterOrder:definition.matterOrder,
-      description:hasHrssHandlingRecords(HRSS_SYSTEM_ID,definition.id)?'按申请日期查询并保留全部办件；待受理暂无办理记录，其他办件采集全部办理记录。':'提取原站列表字段；缺失字段保留为空。',executionMode:'one-click-return' as const,
+      description:definition.queryAvailable===false?'回流办件及办理记录，用于窗口人员办件统计。':hasHrssHandlingRecords(HRSS_SYSTEM_ID,definition.id)?'按申请日期查询并保留全部办件；待受理暂无办理记录，其他办件采集全部办理记录。':'提取原站列表字段；缺失字段保留为空。',executionMode:'one-click-return' as const,
+      ...(definition.queryAvailable===false?{queryAvailable:false as const}:{}),
       dateFilter:hrssDateFilter(definition.id),
       querySchema:[{key:'startDate',label:definition.id==='unemployment'?'登记开始日期':'开始日期',type:'date' as const,required:true},
         {key:'endDate',label:definition.id==='unemployment'?'登记结束日期':'结束日期',type:'date' as const,required:true}],

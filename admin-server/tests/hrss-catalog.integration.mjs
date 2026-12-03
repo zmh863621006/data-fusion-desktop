@@ -48,7 +48,7 @@ function grant(envelope) {
   return JSON.parse(Buffer.from(envelope.payload, 'base64url'));
 }
 
-test('catalog exposes the four HRSS subdistrict matters and the two new systems in the source order', async t => {
+test('catalog exposes separate eighteen-item human-resources and twenty-two-item street groups', async t => {
   const f = await fixture(t);
   assert.equal((await f.api('/api/admin/bootstrap', undefined, false)).status, 401);
   const bootstrap = (await f.api('/api/admin/bootstrap')).body;
@@ -62,15 +62,19 @@ test('catalog exposes the four HRSS subdistrict matters and the two new systems 
     ['rental-registration', '房屋租赁登记', '街道办'], ['rental-sublease', '房屋租赁转租', '街道办'],
   ]);
   const matters = bootstrap.matters.filter(matter => matter.system_id === SYSTEM && matter.enabled);
-  assert.equal(matters.length, 22);
-  assert.equal(new Set(matters.map(matter => matter.department_id)).size, 5);
+  assert.equal(matters.length, 40);
+  assert.deepEqual([...new Set(matters.map(matter => matter.department_id))], ['human-resources','subdistrict-office']);
+  assert.equal(matters.filter(matter => matter.department_name === '人资').length, 18);
   assert.deepEqual(matters.map(matter => ({ id: matter.id, name: matter.name, departmentId: matter.department_id,
     departmentName: matter.department_name, departmentOrder: matter.department_order, matterOrder: matter.matter_order })),
   [...catalog].sort((a, b) => a.departmentOrder - b.departmentOrder || a.matterOrder - b.matterOrder || a.name.localeCompare(b.name))
     .map(({ id, name, departmentId, departmentName, departmentOrder, matterOrder }) => ({ id, name, departmentId, departmentName, departmentOrder, matterOrder })));
-  assert.deepEqual(matters.filter(matter => matter.department_name === '街道办').map(matter => matter.name), [
+  const street=matters.filter(matter => matter.department_name === '街道办');
+  assert.equal(street.length,22);
+  assert.deepEqual(street.slice(0,4).map(matter => matter.name), [
     '企业招用困难人员补贴', '企业招用困难人员岗位补贴', '创业培训', '吸纳退役军人就业补贴',
   ]);
+  assert.deepEqual(street.slice(4).map(matter=>[matter.id,matter.name]),matters.filter(matter=>matter.department_name==='人资').map(matter=>['street-'+matter.id,matter.name]));
   assert.deepEqual(addedSystems.map(system => system.matters.length), [1, 10]);
   for (const system of addedSystems) {
     const actual = bootstrap.systems.find(item => item.id === system.id);
@@ -114,6 +118,21 @@ test('HRSS grants carry only selected list ledgers and never permit enterprise e
   const offline = await f.issue({ mode: 'offline', deviceId: '8'.repeat(64), allowedMatters: { [SYSTEM]: selected } });
   assert.equal(offline.status, 201);
   assert.deepEqual(grant(JSON.parse(Buffer.from(offline.body.offlineKey.slice(5), 'base64url'))).allowedMatters, { [SYSTEM]: selected });
+});
+
+test('human-resources and street copies of the same business require independent explicit permissions', async t => {
+  const f = await fixture(t);
+  const human = await f.issue({ allowedMatters: { [SYSTEM]: ['unemployment'] } });
+  const street = await f.issue({ allowedMatters: { [SYSTEM]: ['street-unemployment'] } });
+  assert.equal(human.status,201);assert.equal(street.status,201);
+  for (const [issued,deviceId,expected] of [[human,'3'.repeat(64),['unemployment']],[street,'4'.repeat(64),['street-unemployment']]]) {
+    const activated = await f.api('/api/activate',{key:issued.body.activationCode,deviceId},false);
+    assert.equal(activated.status,200);
+    assert.deepEqual(grant(activated.body).allowedMatters[SYSTEM],expected);
+    const refreshed = await f.api('/api/license/status',{licenseId:issued.body.id,deviceId,proof:activated.body},false);
+    assert.equal(refreshed.status,200);
+    assert.deepEqual(grant(refreshed.body).allowedMatters[SYSTEM],expected);
+  }
 });
 
 test('added matters can be assigned individually in a signed grant', async t => {
@@ -187,5 +206,33 @@ test('catalog upgrade preserves explicit grants, legacy HRSS scope and disabled 
     const absolute = resolve(directory);
     if (dirname(absolute) !== resolve(tmpdir()) || !absolute.startsWith(join(tmpdir(), 'fusion-hrss-catalog-'))) throw new Error('Unexpected HRSS test directory');
     await rm(absolute, { recursive: true, force: true });
+  }
+});
+
+test('expanding an existing twenty-two-item catalog does not grant its new street counterparts', async () => {
+  const directory=await mkdtemp(join(tmpdir(),'fusion-hrss-catalog-')),dataPath=join(directory,'fixture.sqlite');
+  const boot=async()=>{const server=createAdminServer({dataPath,privateKey,initialPassword:password});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));await new Promise(resolve=>server.close(resolve));};
+  let db;
+  try {
+    await boot();db=new DatabaseSync(dataPath);
+    db.prepare('INSERT INTO customers(id,name,created_at) VALUES(?,?,?)').run('existing-customer','原单位',1);
+    const originalIds=catalog.filter(matter=>!matter.id.startsWith('street-')).map(matter=>matter.id);
+    const humanIds=catalog.filter(matter=>matter.departmentId==='human-resources').map(matter=>matter.id);
+    assert.equal(originalIds.length,22);
+    db.prepare("DELETE FROM system_matters WHERE system_id=? AND id LIKE 'street-%'").run(SYSTEM);
+    assert.equal(db.prepare('SELECT count(*) n FROM system_matters WHERE system_id=? AND department_id=?').get(SYSTEM,'subdistrict-office').n,4);
+    const insert=db.prepare(`INSERT INTO licenses(id,customer_id,mode,expires_at,allowed_systems_json,allowed_matters_json,created_at) VALUES(?,'existing-customer','online',?,'["guangdong-hrss"]',?,1)`);
+    insert.run('legacy-unscoped',Date.now()+86_400_000,null);
+    insert.run('explicit-old-all',Date.now()+86_400_000,JSON.stringify({[SYSTEM]:originalIds}));
+    db.close();db=undefined;await boot();await boot();db=new DatabaseSync(dataPath,{readOnly:true});
+    const scope=id=>JSON.parse(db.prepare('SELECT allowed_matters_json FROM licenses WHERE id=?').get(id).allowed_matters_json)[SYSTEM];
+    assert.deepEqual(scope('legacy-unscoped'),humanIds);
+    assert.deepEqual(scope('explicit-old-all'),originalIds);
+    assert.equal(scope('explicit-old-all').some(id=>id.startsWith('street-')),false);
+    assert.equal(db.prepare('SELECT count(*) n FROM system_matters WHERE system_id=?').get(SYSTEM).n,40);
+  } finally {
+    db?.close();const absolute=resolve(directory);
+    if(dirname(absolute)!==resolve(tmpdir())||!absolute.startsWith(join(tmpdir(),'fusion-hrss-catalog-')))throw new Error('Unexpected HRSS test directory');
+    await rm(absolute,{recursive:true,force:true});
   }
 });

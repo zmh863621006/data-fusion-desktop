@@ -169,6 +169,45 @@ export class SqlitePlatformStore implements TaskStore, AuditLog, SettingsStore {
 
   async transaction<T>(work: () => Promise<T>): Promise<T> { return this.database.transaction(work); }
 
+  /** Internal, already-authorized merged ledgers. Never sum historical task snapshots for workload. */
+  async windowWorkloadSnapshot(scopes: readonly { systemId: string; matterId: string; recordMatterId: string }[]) {
+    return this.database.transaction(async () => {
+      const records: StoredRecord[] = [];
+      const coverage: Array<{ systemId: string; matterId: string; hasData: boolean; lastSuccessAt: number | null;
+        queryRange?: { startDate: string | null; endDate: string | null; dateBasis?: string } }> = [];
+      const loaded = new Map<string, number>();
+      let totalBytes = 0;
+      for (const scope of scopes) {
+        const storageKey = JSON.stringify([scope.systemId, scope.recordMatterId]);
+        let count = loaded.get(storageKey);
+        if (count === undefined) {
+          const total = await this.database.get<{ count: number; bytes: number }>(
+            'SELECT count(*) count, COALESCE(SUM(length(CAST(data_json AS BLOB))),0) bytes FROM local_records WHERE system_id=? AND matter_id=?', [scope.systemId, scope.recordMatterId]);
+          count = total?.count ?? 0;
+          if (records.length + count > 200_000) throw new Error('窗口统计台账超过二十万条，请联系维护人员分范围统计');
+          totalBytes += total?.bytes ?? 0;
+          if (totalBytes > 128 * 1024 * 1024) throw new Error('窗口统计资料较大，请按来源系统或业务事项缩小范围');
+          const rows = await this.database.all<RecordRow>(
+            'SELECT * FROM local_records WHERE system_id=? AND matter_id=? ORDER BY id', [scope.systemId, scope.recordMatterId]);
+          records.push(...rows.map(row => ({ systemId: scope.systemId, matterId: scope.matterId, recordKey: row.record_key,
+            data: JSON.parse(row.data_json), firstSeenAt: row.first_seen_at, updatedAt: row.updated_at })));
+          loaded.set(storageKey, count);
+        }
+        const task = await this.database.get<TaskRow>(
+          `SELECT * FROM runtime_tasks WHERE system_id=? AND matter_id=? AND type='data-return' AND status='completed'
+           AND COALESCE(json_extract(progress_json,'$.skippedRequests'),0)=0 ORDER BY finished_at DESC,created_at DESC,rowid DESC LIMIT 1`,
+          [scope.systemId, scope.matterId]);
+        const details = task?.metadata_json ? JSON.parse(task.metadata_json) as Record<string, unknown> : undefined;
+        const date = (value: unknown) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+        coverage.push({ systemId: scope.systemId, matterId: scope.matterId, hasData: count > 0 || Boolean(task),
+          lastSuccessAt: task?.finished_at ?? null,
+          ...(details ? { queryRange: { startDate: date(details.startDate), endDate: date(details.endDate),
+            dateBasis: typeof details.dateBasis === 'string' ? details.dateBasis.slice(0, 100) : undefined } } : {}) });
+      }
+      return { records, coverage };
+    });
+  }
+
   async append(event: AuditEvent): Promise<void> {
     await this.database.run(
       'INSERT INTO audit_events(id,event_type,system_id,matter_id,task_id,metadata_json,created_at) VALUES(?,?,?,?,?,?,?)',

@@ -26,8 +26,8 @@ export function HrssHandlingRecords({ systemId = 'guangdong-hrss', data, onClose
     <p className="hrss-handling-summary">{hrssHandlingStatusLabel(data.handlingRecordStatus)}{data.handlingRecordStatus === 'collected' || data.handlingRecordStatus === 'skipped-pending' ? ` · 共 ${records.length} 条` : failed && records.length ? ` · 保留上次 ${records.length} 条记录` : ''}。{isShenzhen ? '按所选日期筛选办件，办理过程保留全部时间范围。' : '按申请日期筛选办件，办理记录保留全部时间范围。'}</p>
     {failed && <p className="hrss-handling-warning" role="status">本次未能完整获取办理过程，已保留办件资料{records.length ? '及上次采集的记录' : ''}。重新回流后可补齐。</p>}
     {records.length ? <div className="hrss-handling-table" role="region" aria-label="办理过程明细" tabIndex={0}><table><thead><tr><th>序号</th>{columns.map(column => <th key={column.key}>{column.label}</th>)}</tr></thead>
-      <tbody>{records.map((record, index) => <tr key={index}><td>{index + 1}</td>{columns.map(column => <td key={column.key}>{column.key === 'operator' || column.key === 'reviewer' ? maskOperator(String(record[column.key] ?? '')) : text(record[column.key])}</td>)}</tr>)}</tbody></table></div>
+      <tbody>{records.map((record, index) => <tr key={index}><td>{index + 1}</td>{columns.map(column => <td key={column.key}>{text(record[column.key])}</td>)}</tr>)}</tbody></table></div>
       : <p className="hrss-handling-empty">{failed ? '办理过程待补齐，请重新回流后查看。' : data.handlingRecordStatus === 'skipped-pending' ? '该办件为待受理，已保留在业务列表中，暂无办理记录。' : data.handlingRecordStatus === 'collected' ? '原系统未返回办理记录。' : '此记录尚未采集办理记录，请重新回流后查看。'}</p>}
-    <footer>个人姓名默认脱敏显示；Excel 导出保留完整办理记录。</footer>
+    <footer>办理人员、机构和意见按原系统返回值展示；Excel 导出保留完整办理记录。</footer>
   </Modal>;
 }

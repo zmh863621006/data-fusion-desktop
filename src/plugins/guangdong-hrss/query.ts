@@ -53,6 +53,9 @@ export function buildHrssListParameters(source:HrssListSource,page:number,now:nu
 
 type HrssQueryClient=Pick<HrssClient,'request'> & Partial<HrssStreetHandlingClient> & Partial<Pick<HrssClient,'prepareTrainingSession'|'requestTrainingList'>>;
 export async function queryHrssLedger(client:HrssQueryClient,definition:HrssMatterDefinition,context:QueryContext,now=Date.now()):Promise<QueryPage> {
+  checkCancelled(context.signal);
+  const unsupportedHandling=definition.collectionMode==='handling' && definition.id!=='startup-training' && !Object.hasOwn(HRSS_STREET_PROFILES,definition.id);
+  if(definition.queryAvailable===false || unsupportedHandling) throw invalid('请先登录原系统核对该事项的办理记录查询；当前未发起回流');
   if(context.page!==1) throw invalid('人社台账一次完整回流，请从第一页开始');
   validateHrssDateFilters(context.filters);
   checkCancelled(context.signal);

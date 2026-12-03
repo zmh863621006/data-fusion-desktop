@@ -80,25 +80,30 @@ describe('人社登录验证及浏览器凭据代次',()=>{
 });
 
 describe('广东人社插件',()=>{
-  it('exposes two date controls for all 22 matters with their verified date semantics',()=>{
+  it('exposes two date controls for forty matters without claiming unverified street dates are applied',()=>{
     const plugin=createGuangdongHrssPlugin({now:()=>Date.parse('2026-11-05T01:00:00Z')});
     for(const matter of plugin.matters){
       expect(matter.querySchema.map(field=>[field.key,field.type,field.required])).toEqual([['startDate','date',true],['endDate','date',true]]);
       expect(()=>validateFilters(matter.querySchema,matter.createDefaultContext!().filters)).not.toThrow();
-      expect(matter.dateFilter?.mode).toBe(['poverty-alleviation-personnel','one-time-job-expansion-subsidy'].includes(matter.id)?'pending':'applied');
+      expect(matter.dateFilter?.mode).toBe(matter.queryAvailable===false || ['poverty-alleviation-personnel','one-time-job-expansion-subsidy'].includes(matter.id)?'pending':'applied');
     }
-    expect(plugin.matters.filter(matter=>matter.dateFilter?.mode==='pending')).toHaveLength(2);
+    expect(plugin.matters.filter(matter=>matter.dateFilter?.mode==='pending')).toHaveLength(20);
     const poverty=plugin.matters.find(matter=>matter.id==='poverty-alleviation-personnel')!;
     expect(poverty.dateFilter?.message).toBe('');
     expect(poverty.createDefaultContext!().filters).toEqual({startDate:'2026-11-01',endDate:'2026-11-05'});
   });
-  it('connects all four street-office matters and registers the independent training session observer once',async()=>{
+  it('keeps the original twenty-two queries available and creates eighteen independent street entries',async()=>{
     const plugin=createGuangdongHrssPlugin();expect(()=>validatePluginContract(plugin)).not.toThrow();
-    expect(plugin.id).toBe('guangdong-hrss');expect(plugin.workspaceMode).toBe('list-ledger');expect(plugin.matters).toHaveLength(22);
-    expect(plugin.matters.filter(matter=>matter.queryAvailable===false)).toEqual([]);
-    expect(plugin.matters.filter(matter=>matter.departmentId==='subdistrict-office').map(matter=>[matter.departmentName,matter.name])).toEqual([
+    expect(plugin.id).toBe('guangdong-hrss');expect(plugin.workspaceMode).toBe('list-ledger');expect(plugin.matters).toHaveLength(40);
+    expect(plugin.matters.filter(matter=>matter.queryAvailable!==false)).toHaveLength(22);
+    const human=plugin.matters.filter(matter=>matter.departmentId==='human-resources');
+    const street=plugin.matters.filter(matter=>matter.departmentId==='subdistrict-office');
+    expect(human).toHaveLength(18);expect(street).toHaveLength(22);
+    expect(new Set(plugin.matters.map(matter=>matter.departmentName))).toEqual(new Set(['人资','街道办']));
+    expect(street.slice(0,4).map(matter=>[matter.departmentName,matter.name])).toEqual([
       ['街道办','企业招用困难人员补贴'],['街道办','企业招用困难人员岗位补贴'],['街道办','创业培训'],['街道办','吸纳退役军人就业补贴'],
     ]);
+    expect(street.slice(4).map(matter=>[matter.id,matter.name,matter.queryAvailable])).toEqual(human.map(matter=>['street-'+matter.id,matter.name,false]));
     expect(plugin.matters.every(m=>m.getDetail===undefined)).toBe(true);
     expect(plugin.matters.every(m=>m.uniqueKey[0]==='recordKey')).toBe(true);
     expect(plugin.matters.every(m=>m.listColumns?.every(c=>c.key!=='recordKey'))).toBe(true);
@@ -111,7 +116,7 @@ describe('广东人社插件',()=>{
     const fetcher=vi.fn(async(url:string,_init:RequestInit)=>new Response(JSON.stringify(url.includes('/WGBT/')?{total:0,rows:[]}:{data:{total:0,records:[]}}),{headers:{'content-type':'application/json'}}));
     const plugin=createGuangdongHrssPlugin({fetcher,now,minimumIntervalMs:0});
     await plugin.sessionRecovery!.restore({accessToken:'fixture-access',rawCookie:'fixture-session=value',expiresAt:now()+60_000});
-    for(const matter of plugin.matters.filter(item=>item.id!=='startup-training')){const result=await matter.query(matter.createDefaultContext!());expect(result.total).toBe(0);}
+    for(const matter of plugin.matters.filter(item=>item.id!=='startup-training'&&item.queryAvailable!==false)){const result=await matter.query(matter.createDefaultContext!());expect(result.total).toBe(0);}
     const before = fetcher.mock.calls.length;
     const povertyCalls=fetcher.mock.calls.filter(([url])=>new URL(url).pathname==='/employment/main/rest/e/v1/tprk/tprkdj/list');
     expect(povertyCalls).toHaveLength(1);
@@ -125,5 +130,20 @@ describe('广东人社插件',()=>{
     expect(fetcher.mock.calls.some(([url])=>/detail|queryPerson|jysyxxtj|getsydjdetail|operate-log/i.test(url))).toBe(false);
     const requestSession=await plugin.auth.getSessionForRequest();
     expect(requestSession).not.toHaveProperty('accessToken');expect(requestSession).not.toHaveProperty('cookies');
+  });
+  it('rejects every unverified street query before any list, session bootstrap or handling read',async()=>{
+    const fetcher=vi.fn(async()=>{throw new Error('Unverified queries must not reach a source');});
+    const plugin=createGuangdongHrssPlugin({fetcher,minimumIntervalMs:0});
+    const unverified=plugin.matters.filter(matter=>matter.queryAvailable===false);
+    expect(unverified).toHaveLength(18);
+    for(const matter of unverified){
+      expect(matter.description).not.toContain('待接入');
+      await expect(matter.query(matter.createDefaultContext!())).rejects.toMatchObject({code:'QUERY_INVALID',message:expect.stringContaining('办理记录查询')});
+      const definition=HRSS_MATTER_DEFINITIONS.find(item=>item.id===matter.id)!;
+      expect(definition.sources).toEqual([]);
+      expect(definition.collectionMode).toBe('handling');
+      expect(definition.columns.some(column=>column.key==='handlingRecordCount')).toBe(true);
+    }
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });

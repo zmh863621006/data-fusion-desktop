@@ -36,6 +36,17 @@ describe('requested dates and effective HRSS query scope', () => {
     expect(hrssDateFilter('youth-internship-agreement').message).toContain('查询列表按见习开始日期');
     expect(hrssDateFilter('one-time-job-expansion-subsidy').mode).toBe('pending');
   });
+  it('records selected street dates without borrowing verified dates from the human-resources list',()=>{
+    const filters={startDate:'2026-12-01',endDate:'2026-12-03'};
+    for(const id of ['street-unemployment','street-job-seeking-startup-subsidy','street-poverty-alleviation-personnel']) {
+      expect(hrssDateBasis(id)).toBeUndefined();
+      expect(hrssDateFilter(id).mode).toBe('pending');
+      const details=hrssReturnDateDetails(id,filters);
+      expect(details).toEqual({requestedStartDate:filters.startDate,requestedEndDate:filters.endDate,dateFilterStatus:'pending',dateScope:'blocked-unverified-handling'});
+      expect(hrssTaskDateLabel(details)).toBe('所选 2026-12-01 至 2026-12-03（办理记录查询尚待核对）');
+    }
+    expect(hrssDateBasis('unemployment')?.label).toBe('登记日期');
+  });
   it.each([
     { startDate: '2026-02-30', endDate: '2026-03-01' }, { startDate: '2026-11-05', endDate: '2026-11-01' },
     { startDate: '', endDate: '2026-11-05' }, { startDate: '2026-11-01' },

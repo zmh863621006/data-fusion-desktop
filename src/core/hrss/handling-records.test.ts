@@ -9,6 +9,9 @@ describe('case handling records shared by Guangdong and Shenzhen', () => {
     expect(hasHandlingRecords('other-system', shenzhenCatalog.matters[0].id)).toBe(false);
     expect(hasHandlingRecords('guangdong-hrss', 'startup-training')).toBe(true);
     expect(hasHandlingRecords('guangdong-hrss', 'unemployment')).toBe(false);
+    expect(hasHandlingRecords('guangdong-hrss', 'street-unemployment')).toBe(true);
+    expect(hasHandlingRecords('guangdong-hrss', 'street-job-seeking-startup-subsidy')).toBe(true);
+    expect(hasHandlingRecords('guangdong-hrss', 'street-unregistered')).toBe(false);
     expect(hasHrssHandlingRecords(shenzhenCatalog.id, shenzhenCatalog.matters[0].id)).toBe(false);
   });
 

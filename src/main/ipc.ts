@@ -38,6 +38,7 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
   };
   businessOperation?: <T>(operation: () => Promise<T>) => Promise<T>;
   hrssDashboard?: { contentsId(): number | undefined; open(): void; close(): void };
+  windowWorkload?: { contentsId(): number | undefined; open(): void; close(): void };
   restartForRestore?: () => Promise<void>;
 } = {}): void {
   unsubscribeRecordChanges?.();
@@ -57,7 +58,7 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
     IPC_CHANNELS.housingBindingState, IPC_CHANNELS.housingBindingDetail, IPC_CHANNELS.oneWindowState,
     IPC_CHANNELS.rentalIntakeState, IPC_CHANNELS.rentalIntakeDetail,
     IPC_CHANNELS.oneWindowRecords, IPC_CHANNELS.returnUploadState, IPC_CHANNELS.returnBatchGet,
-    IPC_CHANNELS.hrssDashboardGet, IPC_CHANNELS.tasksList, IPC_CHANNELS.tasksPage,
+    IPC_CHANNELS.hrssDashboardGet, IPC_CHANNELS.windowWorkloadGet, IPC_CHANNELS.windowWorkloadOpen, IPC_CHANNELS.windowWorkloadExport, IPC_CHANNELS.tasksList, IPC_CHANNELS.tasksPage,
     IPC_CHANNELS.recordVersions, IPC_CHANNELS.settingsGet, IPC_CHANNELS.auditList,
     IPC_CHANNELS.healthToolState, IPC_CHANNELS.practitionerNumbersGet,
     IPC_CHANNELS.housingBindingImport, IPC_CHANNELS.housingBindingCreate, IPC_CHANNELS.housingBindingRetry,
@@ -214,6 +215,29 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
   handle(IPC_CHANNELS.hrssDashboardClose, event => {
     if (event.sender.id !== options.hrssDashboard?.contentsId() || event.senderFrame !== event.sender.mainFrame) throw new Error('拒绝来自非看板页面的调用');
     options.hrssDashboard.close();
+  });
+
+  const trustedWorkload = (event: IpcMainInvokeEvent) => {
+    if (event.sender.id === options.windowWorkload?.contentsId() && event.senderFrame === event.sender.mainFrame) return;
+    trusted(event);
+  };
+  handle(IPC_CHANNELS.windowWorkloadGet, async (event, filters: unknown) => {
+    trustedWorkload(event); return appRuntime.windowWorkload(filters);
+  });
+  handle(IPC_CHANNELS.windowWorkloadOpen, async event => {
+    trusted(event); await appRuntime.windowWorkload();
+    if (!options.windowWorkload) throw new Error('窗口办件看板尚未就绪');
+    options.windowWorkload.open();
+  });
+  handle(IPC_CHANNELS.windowWorkloadClose, event => {
+    if (event.sender.id !== options.windowWorkload?.contentsId() || event.senderFrame !== event.sender.mainFrame) throw new Error('拒绝来自非看板页面的调用');
+    options.windowWorkload.close();
+  });
+  handle(IPC_CHANNELS.windowWorkloadExport, async (event, filters: unknown) => {
+    trustedWorkload(event); return appRuntime.exportWindowWorkload(filters);
+  });
+  handle(IPC_CHANNELS.windowWorkloadFolder, async (event, path: unknown) => {
+    trustedWorkload(event); return openExportFolder(path as string, await appRuntime.exportFolder(path));
   });
 
   handle(IPC_CHANNELS.practitionerNumbersGet, async (event, year: number) => {
@@ -611,6 +635,7 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
         querySchema: matter.querySchema,
         ...(matter.dateFilter ? { dateFilter: matter.dateFilter } : {}),
         executionMode: matter.executionMode,
+        ...(plugin.id === 'guangdong-hrss' && matter.queryAvailable === false ? { queryAvailable: false as const } : {}),
         uniqueKey: matter.uniqueKey,
         ...(matter.listColumns ? { listColumns: matter.listColumns } : {}),
         defaultFilters: matter.createDefaultContext?.().filters ?? {},

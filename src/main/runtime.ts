@@ -18,6 +18,9 @@ import { EQUIPMENT_SYSTEM_ID, EQUIPMENT_SYSTEM_NAME, EQUIPMENT_VERSION } from '.
 import { createFoodDrugPlugin } from '../plugins/guangdong-food-drug';
 import { FOOD_DRUG_SYSTEM_ID, FOOD_DRUG_SYSTEM_NAME, FOOD_DRUG_VERSION } from '../plugins/guangdong-food-drug/catalog';
 import { buildHrssDashboard } from '../core/hrss/dashboard';
+import { isHrssHumanResourcesMatter } from '../core/hrss/matter-scopes';
+import { WindowWorkloadService, windowWorkloadPermissionKey } from './window-workload-service';
+import { createWindowWorkloadWorkbook } from '../core/export/window-workload-workbook';
 import { NodeSqliteDriver } from '../core/storage/database';
 import { SqliteLocalRepository } from '../core/storage/sqlite-repository';
 import { DefaultLocalSyncEngine } from '../core/sync/engine';
@@ -596,7 +599,7 @@ export class AppRuntime {
     const grant = await this.requireLicense(systemId);
     if (!this.platformStore) throw new Error('本地人社台账尚未就绪');
     const allowed = grant.allowedMatters?.[systemId];
-    const matters = this.plugins.get(systemId)!.matters.filter(matter => !allowed || allowed.includes(matter.id));
+    const matters = this.plugins.get(systemId)!.matters.filter(matter => isHrssHumanResourcesMatter(matter.id) && (!allowed || allowed.includes(matter.id)));
     const matterIds = matters.map(matter => matter.id);
     const snapshot = await this.platformStore.successfulSnapshots(systemId,
       matters.filter(matter => matter.queryAvailable !== false).map(matter => matter.id));
@@ -604,6 +607,35 @@ export class AppRuntime {
     for (const matterId of matterIds) assertSystemLicensed(latestGrant, systemId, matterId);
     return buildHrssDashboard({ allowedMatterIds: matterIds, records: snapshot.records,
       tasks: snapshot.tasks.map(task => ({ ...task, matterId: task.matterId! })) });
+  }
+
+  private workloadService() {
+    if (!this.platformStore) throw new Error('本地窗口办件台账尚未就绪');
+    const store = this.platformStore;
+    return new WindowWorkloadService({ grant: () => this.currentGrant(),
+      matters: systemId => this.plugins.get(systemId)?.matters ?? [],
+      read: scopes => store.windowWorkloadSnapshot(scopes) });
+  }
+
+  async windowWorkload(filters?: unknown) { return this.workloadService().preview(filters); }
+
+  async exportWindowWorkload(filters: unknown) {
+    const grant = await this.currentGrant();
+    assertFeatureLicensed(grant, 'export');
+    const data = await this.workloadService().full(filters);
+    if (!this.exportDirectory) throw new Error('固定导出目录尚未就绪');
+    return this.exportDirectory.export([], { kind: 'list-ledger', businessName: '窗口人员办件统计',
+      startDate: data.filters.startDate, endDate: data.filters.endDate }, 'xlsx', async destination => {
+      const bytes = await createWindowWorkloadWorkbook(data);
+      const latest = await this.currentGrant();
+      assertFeatureLicensed(latest, 'export');
+      if (!latest || latest.expiresAt <= Date.now() || windowWorkloadPermissionKey(latest) !== windowWorkloadPermissionKey(grant!)) {
+        throw new Error('LICENSE_SCOPE_CHANGED: 授权已变化，请刷新后重新导出');
+      }
+      await writeFile(destination, bytes, { flag: 'wx', mode: 0o600 });
+      return { path: destination, rowCount: data.cases.length, caseCount: data.cases.length,
+        eventCount: data.events.length, createdAt: Date.now() };
+    });
   }
 
   async audit(type: AuditEventType, systemId?: string, matterId?: string, taskId?: string, metadata?: Record<string, unknown>): Promise<void> {

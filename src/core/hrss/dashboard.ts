@@ -1,4 +1,5 @@
 import { HRSS_MATTER_DEFINITIONS, HRSS_SUBDISTRICT_MATTERS } from '../../plugins/guangdong-hrss/catalog';
+import { isHrssHumanResourcesMatter } from './matter-scopes';
 
 export const HRSS_DASHBOARD_SYSTEM_ID = 'guangdong-hrss' as const;
 
@@ -270,7 +271,8 @@ export function buildHrssDashboard(input: HrssDashboardInput): HrssDashboardData
   const catalogIds = new Set([...HRSS_MATTER_DEFINITIONS, ...HRSS_SUBDISTRICT_MATTERS].map((matter) => matter.id));
   if (!allowed.size || [...allowed].some((id) => !catalogIds.has(id))) throw new HrssDashboardAccessError();
   // Only matters with a list source contribute to dashboard coverage.
-  const selected = HRSS_MATTER_DEFINITIONS.filter((matter) => allowed.has(matter.id));
+  const selected = HRSS_MATTER_DEFINITIONS.filter((matter) => isHrssHumanResourcesMatter(matter.id) && allowed.has(matter.id));
+  if (!selected.length) throw new HrssDashboardAccessError();
   const selectedIds = new Set(selected.map((matter) => matter.id));
   for (const item of [...input.records, ...input.tasks]) {
     if (!selectedIds.has(item.matterId) || (item.systemId && item.systemId !== HRSS_DASHBOARD_SYSTEM_ID)) throw new HrssDashboardAccessError();

@@ -32,6 +32,7 @@ let updates: AutomaticUpdateController | StartupBusinessUpdates | undefined;
 const businessBootstrap = businessBootstrapContext();
 const businessVersion = businessBootstrap?.version ?? app.getVersion();
 const hrssDashboard = new HrssDashboardWindow();
+const windowWorkload = new HrssDashboardWindow(undefined, { title: '窗口人员办件看板', hash: 'window-workload' });
 const legacyWindowsRuntime = process.platform === 'win32' && Number(process.versions.electron?.split('.')[0]) === 22;
 const kirin990Runtime = process.platform === 'linux' && process.arch === 'arm64'
   && process.env.DATA_FUSION_LINUX_COMPAT_VARIANT === 'kirin990-arm64';
@@ -222,6 +223,8 @@ void app.whenReady().then(async () => {
   appRuntime.configureUpdateSnapshot(() => updates!.snapshot());
   registerIpcHandlers(() => mainWindow?.webContents.id, { updates, exportOwner: () => mainWindow, businessOperation: operation => appRuntime.businessOperation(operation),
     restartForRestore: async () => { app.relaunch(); quitSafely(); },
+    windowWorkload: { contentsId: () => windowWorkload.contentsId(), close: () => windowWorkload.close(),
+      open: () => windowWorkload.open(!app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined) },
     hrssDashboard: { contentsId: () => hrssDashboard.contentsId(), close: () => hrssDashboard.close(),
       open: () => hrssDashboard.open(!app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined) } });
   createMainWindow();

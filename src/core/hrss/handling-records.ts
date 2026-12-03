@@ -1,15 +1,8 @@
 import shenzhenCatalog from '../../plugins/shenzhen-integrated-services/matter-catalog.json';
-
-/** These four street-office matters collect workflow history in addition to their list rows. */
-const handlingMatterIds = new Set([
-  'enterprise-hiring-difficult-personnel-subsidy',
-  'enterprise-hiring-difficult-personnel-post-subsidy',
-  'startup-training',
-  'retired-military-employment-subsidy',
-]);
+import { HRSS_SYSTEM_ID, isHrssStreetMatter } from './matter-scopes';
 
 export function hasHrssHandlingRecords(systemId: string, matterId: string): boolean {
-  return systemId === 'guangdong-hrss' && handlingMatterIds.has(matterId);
+  return systemId === HRSS_SYSTEM_ID && isHrssStreetMatter(matterId);
 }
 
 const shenzhenMatterIds = new Set(shenzhenCatalog.matters.map(matter => matter.id));

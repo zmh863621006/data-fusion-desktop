@@ -26,6 +26,7 @@ import { publicationPlatform, publicationPlatformsForSystem, type PublicationPla
 import { HrssLedgerPage, type HrssListColumn } from './HrssLedgerPage';
 import { BatchPageOptions, selectBatchOption, useCompletedBatches } from './useCompletedBatches';
 import { HrssDashboardWindowPage } from './HrssDashboardWindowPage';
+import { WindowWorkloadEntry } from './WindowWorkloadEntry';
 import { HrssDateNotice } from './HrssDateNotice';
 import { hrssTaskDateLabel } from '../../core/hrss/date-filters';
 import { GOVERNMENT_EXPORT_LABELS, permitExportTargets, supportsCollectionExport, supportsGovernmentExport, type GovernmentExportTarget } from '../../core/export/government-target';
@@ -80,6 +81,7 @@ type MatterSummary = {
   querySchema: QueryFieldSchema[];
   uniqueKey: string[];
   executionMode?: 'interactive-query' | 'one-click-return' | 'automation';
+  queryAvailable?: false;
   defaultFilters?: Record<string, unknown>;
   listColumns?: readonly HrssListColumn[];
   dateFilter?: { mode: 'applied' | 'pending'; message: string };
@@ -102,7 +104,8 @@ const sessionLabel = (state?: SessionState) => state?.status === 'authenticated'
   : state?.status === 'expired' ? '登录已失效，请重新登录' : '业务系统未登录';
 
 export function App() {
-  return window.location.hash === '#hrss-dashboard' ? <HrssDashboardWindowPage /> : <LicensedApp />;
+  return window.location.hash === '#window-workload' ? <WindowWorkloadEntry fullscreenWindow />
+    : window.location.hash === '#hrss-dashboard' ? <HrssDashboardWindowPage /> : <LicensedApp />;
 }
 
 function LicensedApp() {
@@ -255,6 +258,7 @@ function WorkspaceSidebar({ systems, matters, license, selectedSystemId, selecte
             : <div className="matter-subnav flat">{matters.map((matter) => <button key={matter.id} className={matter.id === selectedMatterId ? 'active' : ''} onClick={() => onMatterSelect(matter)}>{matter.name}</button>)}</div>)}
         </div>;
       })}
+      {access.hasWindowWorkload && <><div className="nav-title">数据看板</div><button className={`nav-item ${activePage === 'window-workload' ? 'active' : ''}`} aria-label="窗口人员办件看板" title="窗口人员办件看板" aria-current={activePage === 'window-workload' ? 'page' : undefined} onClick={() => onNavigate('window-workload')}><AppIcon name="dashboard" /><span className="nav-label">窗口人员办件看板</span></button></>}
       {access.hasHealthTool && <><div className="nav-title">工具</div>
       <button className={`nav-item ${activePage === 'tools' ? 'active' : ''}`} aria-label="卫健局双公示工具" title="卫健局双公示工具" aria-current={activePage === 'tools' ? 'page' : undefined} onClick={() => onNavigate('tools')}><AppIcon name="document" /><span className="nav-label">卫健局双公示工具</span></button></>}
       <div className="nav-title">平台管理</div>
@@ -669,7 +673,7 @@ function Workspace({ license, onLicenseChanged }: { license: LicenseStatus; onLi
         <ReturnUploadStatus />
         <UpdateBanner state={updateState} onOpen={() => setActivePage('settings')} />
         {activePage === 'home' && message && <div className="message page-message" role="status">{message}</div>}
-        {activePage === 'home' ? <HomePage systems={systems} license={license} loading={loading} onSelect={(id) => { setSelectedSystemId(id); setActivePage('workspace'); }} onLogin={(id) => { void login(id); }} onTool={() => setActivePage('tools')} onTask={openTaskData} /> : activePage === 'tools' ? <HealthPublicityPage licensed={Boolean(license.grant?.allowedTools?.includes('health-publicity'))} allowExport={Boolean(license.grant?.allowExport)} /> : activePage !== 'workspace' ? (
+        {activePage === 'window-workload' ? <WindowWorkloadEntry key={scope} allowExport={Boolean(license.grant?.allowExport)} /> : activePage === 'home' ? <HomePage systems={systems} license={license} loading={loading} onSelect={(id) => { setSelectedSystemId(id); setActivePage('workspace'); }} onLogin={(id) => { void login(id); }} onTool={() => setActivePage('tools')} onTask={openTaskData} /> : activePage === 'tools' ? <HealthPublicityPage licensed={Boolean(license.grant?.allowedTools?.includes('health-publicity'))} allowExport={Boolean(license.grant?.allowExport)} /> : activePage !== 'workspace' ? (
           <PlatformPage onPageSizeSaved={setDefaultPageSize} onLicenseChanged={onLicenseChanged} page={activePage} license={license} components={components} onNavigate={setActivePage} onSystemSelect={id => { if (access.canOpenSystem(id)) { setSelectedSystemId(id); setActivePage('workspace'); } }} />
         ) : <>
         <header className="topbar">
@@ -678,7 +682,8 @@ function Workspace({ license, onLicenseChanged }: { license: LicenseStatus; onLi
             {selectedMatter && <p className="workspace-subtitle">{selectedMatter.departmentName ? `${selectedMatter.departmentName} / ` : ''}{selectedMatter.name}</p>}
           </div>
           <div className="session-box">
-            {selectedSystemId === 'guangdong-hrss' && <button className="secondary" onClick={() => { void window.desktopApi.hrss.openDashboard().catch(error => setMessage(error instanceof Error ? error.message : '无法打开数据看板')); }}><AppIcon name="dashboard" size={18} />全屏数据看板</button>}
+            {selectedSystemId === 'guangdong-hrss' && access.hasHumanResourcesDashboard && <button className="secondary" onClick={() => { void window.desktopApi.hrss.openDashboard().catch(error => setMessage(error instanceof Error ? error.message : '无法打开数据看板')); }}><AppIcon name="dashboard" size={18} />人资数据看板</button>}
+            {['guangdong-hrss','shenzhen-integrated-services'].includes(selectedSystemId) && access.hasWindowWorkload && <button className="secondary" onClick={() => setActivePage('window-workload')}><AppIcon name="dashboard" size={18} />窗口人员看板</button>}
             <span className={`dot ${selectedSystem?.session.status === 'authenticated' ? 'online' : ''}`} />
             <span className={selectedSystem?.session.status === 'authenticated' ? 'session-verified' : ''} title={selectedSystem?.session.message}>{selectedSystem?.session.status === 'authenticated' ? '会话已验证' : sessionLabel(selectedSystem?.session)}</span>
             <button className="secondary" onClick={() => void login()} disabled={loading || !selectedSystemId}>
@@ -722,7 +727,7 @@ function Workspace({ license, onLicenseChanged }: { license: LicenseStatus; onLi
                     value={String(filters[field.key] ?? '')} onChange={(event) => setFilters((current) => ({ ...current, [field.key]: event.target.value }))} />
                 </label>)}
               </div>
-              <label className="return-matter-field"><span>业务事项</span><select value={selectedMatterId} onChange={event => { const matter = matters.find(item => item.id === event.target.value); if (matter) selectMatter(matter); }}>{matters.map(matter => <option key={matter.id} value={matter.id}>{matter.name}</option>)}</select></label>
+              <label className="return-matter-field"><span>业务事项</span><select value={selectedMatterId} onChange={event => { const matter = matters.find(item => item.id === event.target.value); if (matter) selectMatter(matter); }}><MatterOptions matters={matters} /></select></label>
               {selectedMatter.querySchema.filter(field => field.type === 'select').map(field => (
                 <label className="return-matter-field" key={field.key}>
                   <span>{field.label}{field.required ? ' *' : ''}</span>
@@ -736,12 +741,12 @@ function Workspace({ license, onLicenseChanged }: { license: LicenseStatus; onLi
                 </label>
               ))}
               </div>
-              {selectedMatter.dateFilter?.message && <HrssDateNotice condition={selectedMatter.dateFilter} />}
+              {selectedMatter.queryAvailable !== false && selectedMatter.dateFilter?.message && <HrssDateNotice condition={selectedMatter.dateFilter} />}
               <div className="one-click-flow" aria-label="回流处理流程"><span><b>1</b>自动提取</span><i>→</i><span><b>2</b>按事项规则筛选</span><i>→</i><span><b>3</b>去重保存</span><i>→</i><span><b>4</b>查看本次数据</span></div>
               {selectedMatter.description && <p className="return-scope-note">{selectedMatter.description}</p>}
             </div>
             <div className="return-action-row">
-            <button className="run-return-button" onClick={runOneClickReturn} disabled={loading || selectedSystem?.session.status !== 'authenticated'}>
+            <button className="run-return-button" title={selectedMatter.queryAvailable === false ? '请先核对该事项的办理记录查询规则' : undefined} onClick={runOneClickReturn} disabled={loading || selectedMatter.queryAvailable === false || selectedSystem?.session.status !== 'authenticated'}>
               <strong>开始数据回流</strong>
             </button>
             {matters.filter(matter => matter.executionMode === 'one-click-return' && access.canOpenMatter(selectedSystemId, matter.id)).length > 1 && <button className="secondary batch-return-trigger" disabled={loading} onClick={() => setShowBatchReturn(true)}><AppIcon name="components" size={18} />批量回流</button>}
@@ -890,6 +895,16 @@ function Workspace({ license, onLicenseChanged }: { license: LicenseStatus; onLi
       </section>
     </div>
   );
+}
+
+function MatterOptions({ matters }: { matters: MatterSummary[] }) {
+  if (!matters.some(matter => matter.departmentId)) return <>{matters.map(matter => <option key={matter.id} value={matter.id}>{matter.name}</option>)}</>;
+  const groups = new Map<string, { name: string; matters: MatterSummary[] }>();
+  for (const matter of matters) {
+    const id = matter.departmentId ?? 'other', group = groups.get(id) ?? { name: matter.departmentName ?? '其他', matters: [] };
+    group.matters.push(matter); groups.set(id, group);
+  }
+  return <>{[...groups].map(([id, group]) => <optgroup key={id} label={group.name}>{group.matters.map(matter => <option key={matter.id} value={matter.id}>{matter.name}</option>)}</optgroup>)}</>;
 }
 
 function HomePage({ systems, license, loading, onSelect, onLogin, onTool, onTask }: {

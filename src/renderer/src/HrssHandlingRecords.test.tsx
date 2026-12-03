@@ -4,7 +4,7 @@ import { HrssHandlingRecords } from './HrssHandlingRecords';
 import { hrssDisplayValue } from './HrssLedgerPage';
 import { hasHrssHandlingRecords, readHrssHandlingRecords } from '../../core/hrss/handling-records';
 
-it('renders every saved handling record with separate step/action and masks operators', () => {
+it('renders every saved handling record with separate step/action and original operator names', () => {
   const markup = renderToStaticMarkup(<HrssHandlingRecords data={{ applyBh: 'TEST-001', unitName: '测试单位', applyDate: '2026-10-01',
     handlingRecordStatus: 'collected', handlingRecords: [
       { operator: '测试甲', organization: '受理部门', handledAt: '2026-10-01 09:00', step: '受理', action: '通过', result: '', opinion: '核验通过', accessToken: 'SECRET' },
@@ -13,7 +13,8 @@ it('renders every saved handling record with separate step/action and masks oper
   expect(markup).toContain('role="dialog"'); expect(markup).toContain('aria-modal="true"');
   expect(markup).toContain('共 2 条'); expect(markup).toContain('2026-11-20 10:00');
   expect(markup).toContain('办理环节'); expect(markup).toContain('办理操作');
-  expect(markup).toContain('测**'); expect(markup).not.toContain('测试甲'); expect(markup).not.toContain('测试乙');
+  expect(markup).toContain('测试甲'); expect(markup).toContain('测试乙'); expect(markup).not.toContain('测**');
+  expect(markup).toContain('按原系统返回值展示');
   expect(markup).not.toContain('SECRET'); expect(markup).not.toContain('[object Object]');
 });
 
@@ -25,8 +26,9 @@ it('distinguishes pending cases, empty remote history and old unsampled records'
   expect(render({})).toContain('请重新回流后查看');
 });
 
-it('restricts workflow history to the four human-resources street matters and rejects nested display values', () => {
+it('restricts workflow history to street-office matters and rejects nested display values', () => {
   expect(hasHrssHandlingRecords('guangdong-hrss', 'startup-training')).toBe(true);
+  expect(hasHrssHandlingRecords('guangdong-hrss', 'street-unemployment')).toBe(true);
   expect(hasHrssHandlingRecords('guangdong-hrss', 'unemployment')).toBe(false);
   expect(hasHrssHandlingRecords('another-system', 'startup-training')).toBe(false);
   expect(hrssDisplayValue({ key: 'handlingRecordStatus', label: '采集状态' }, 'skipped-pending')).toBe('待受理，暂无办理记录');
@@ -34,6 +36,16 @@ it('restricts workflow history to the four human-resources street matters and re
   expect(readHrssHandlingRecords([null, 'bad', [], { operator: { secret: 'SECRET' }, action: '通过', unknown: 'SECRET' }])).toEqual([
     { operator: '', organization: '', handledAt: '', step: '', action: '通过', result: '', opinion: '' },
   ]);
+});
+
+it('keeps applicant protection separate from the original staff names in process history', () => {
+  const markup = renderToStaticMarkup(<HrssHandlingRecords systemId="shenzhen-integrated-services" data={{
+    subjectName: '申请人姓名', subjectType: 'per', handlingRecordStatus: 'collected',
+    handlingRecords: [{ operator: '办理人姓名', reviewer: '审批人姓名', operatedAt: '2026-12-01 09:00:00', reviewedAt: '2026-12-01 10:00:00' }],
+  }} onClose={() => {}} />);
+  expect(markup).not.toContain('申请人姓名');
+  expect(markup).toContain('办理人姓名');
+  expect(markup).toContain('审批人姓名');
 });
 
 it('shows Shenzhen application-only cases with separate operators, reviewers and every process timestamp', () => {
@@ -50,7 +62,7 @@ it('shows Shenzhen application-only cases with separate operators, reviewers and
   for (const text of ['操作人', '审批人', '操作时间', '审批时间', '环节接收时间', '完成时间', '公示开始时间',
     '2026-10-01 08:01:00', '2026-11-01 09:02:00', '2026-11-01 09:03:00', '2026-11-01 09:04:00', '2026-11-02 09:05:00', '按所选日期筛选办件']) expect(markup).toContain(text);
   expect(markup).toContain('role="region"'); expect(markup).toContain('tabindex="0"');
-  expect(markup).not.toContain('SECRET'); expect(markup).not.toContain('操作乙'); expect(markup).not.toContain('审批丙');
+  expect(markup).not.toContain('SECRET'); expect(markup).toContain('操作乙'); expect(markup).toContain('审批丙');
 });
 
 it('shows incomplete Shenzhen history without claiming zero completed records, while preserving old events', () => {

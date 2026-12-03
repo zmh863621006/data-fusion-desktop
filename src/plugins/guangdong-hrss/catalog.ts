@@ -1,8 +1,9 @@
 import catalog from './matter-catalog.json';
-import { HRSS_STREET_PROFILES } from './street';
+import { HRSS_HANDLING_COLUMNS, HRSS_STREET_PROFILES } from './street';
 import { HRSS_TRAINING_PROFILE } from './training-catalog';
+import { getHrssCollectionMode, hrssBaseMatterId, HRSS_SYSTEM_ID, type HrssCollectionMode } from '../../core/hrss/matter-scopes';
 
-export const HRSS_SYSTEM_ID = 'guangdong-hrss';
+export { HRSS_SYSTEM_ID };
 export const HRSS_ORIGIN = 'https://hrss.gdgov.cn';
 export const HRSS_PARTITION = 'persist:guangdong-hrss';
 /** Source portal login entry confirmed by the user. */
@@ -19,6 +20,7 @@ export interface HrssListSource {
 export interface HrssMatterDefinition {
   id: string; name: string; departmentId: string; departmentName: string;
   departmentOrder: number; matterOrder: number; columns: HrssColumn[]; sources: HrssListSource[];
+  baseMatterId: string; collectionMode: HrssCollectionMode; queryAvailable?: false;
 }
 const sensitiveFields=new Set(['name','cardNumber','birthDate','peopleNumber','registrationNumber','phone','phoneNumber','applyName','applyNumber','applyPhone','handled','servicePeople','servicePeoplePhoneNumber','address','householdRegistrationAddress','permanentResidenceAddress']);
 const f = (key: string, label: string, ...sources: string[]): HrssColumn => ({ key, label, sources: sources.length ? sources : [key],...(sensitiveFields.has(key)?{sensitive:true}:{}) });
@@ -61,7 +63,11 @@ for (const [id,type] of [['graduate-tracking-service','101'],['difficult-trackin
 
 export const HRSS_SUBDISTRICT_MATTERS = catalog.filter(meta => meta.departmentId === 'subdistrict-office');
 export const HRSS_MATTER_DEFINITIONS: HrssMatterDefinition[] = catalog
-  .map(meta=>{const profile=profiles[meta.id]??HRSS_STREET_PROFILES[meta.id]??(meta.id==='startup-training'?HRSS_TRAINING_PROFILE:undefined);
+  .map(meta=>{const baseMatterId=hrssBaseMatterId(meta.id),collectionMode=getHrssCollectionMode(meta.id)!;
+    const profile=profiles[baseMatterId]??HRSS_STREET_PROFILES[baseMatterId]??(baseMatterId==='startup-training'?HRSS_TRAINING_PROFILE:undefined);
     if(!profile)throw new Error(`缺少人社事项配置：${meta.id}`);
-    return {...meta,...profile,columns:[f('listSource','列表来源'),...profile.columns]};});
+    const unverifiedHandling=baseMatterId!==meta.id;
+    return {...meta,...profile,baseMatterId,collectionMode,
+      ...(unverifiedHandling?{queryAvailable:false as const,sources:[]}:{}),
+      columns:[f('listSource','列表来源'),...profile.columns,...(unverifiedHandling?HRSS_HANDLING_COLUMNS:[])]};});
 export const HRSS_MATTER_BY_ID = new Map(HRSS_MATTER_DEFINITIONS.map(definition=>[definition.id,definition]));

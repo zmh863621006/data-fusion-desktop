@@ -168,18 +168,16 @@ transaction(() => {
 // Human-resources lists are an independent component. Adding its catalog never
 // expands an existing customer's signed scope or enables enterprise enrichment.
 transaction(() => {
-  const existingSubdistrict = database.prepare("SELECT 1 FROM system_matters WHERE system_id='guangdong-hrss' AND department_id='subdistrict-office' LIMIT 1").get();
-  if (!existingSubdistrict) {
-    const existingIds = hrssMatters.filter(matter => matter.departmentId !== 'subdistrict-office').map(matter => matter.id);
-    const pin = database.prepare('UPDATE licenses SET allowed_matters_json=? WHERE id=?');
-    // Older HRSS grants without an explicit matter list covered the original catalog.
-    for (const license of database.prepare('SELECT id,allowed_systems_json,allowed_matters_json FROM licenses').all()) {
-      let scope;
-      try { scope = storedLicenseScope(license); }
-      catch { continue; } // Malformed legacy grants are rejected when used.
-      if (scope.allowedSystems.includes('guangdong-hrss') && !Object.hasOwn(scope.allowedMatters ?? {}, 'guangdong-hrss')) {
-        pin.run(JSON.stringify({ ...scope.allowedMatters, 'guangdong-hrss': existingIds }), license.id);
-      }
+  const existingIds = hrssMatters.filter(matter => matter.departmentId !== 'subdistrict-office').map(matter => matter.id);
+  const pin = database.prepare('UPDATE licenses SET allowed_matters_json=? WHERE id=?');
+  // An unscoped legacy HRSS grant has always covered only the original eighteen lists.
+  // Pin this even when the earlier four street entries already exist, before adding their new counterparts.
+  for (const license of database.prepare('SELECT id,allowed_systems_json,allowed_matters_json FROM licenses').all()) {
+    let scope;
+    try { scope = storedLicenseScope(license); }
+    catch { continue; } // Malformed legacy grants are rejected when used.
+    if (scope.allowedSystems.includes('guangdong-hrss') && !Object.hasOwn(scope.allowedMatters ?? {}, 'guangdong-hrss')) {
+      pin.run(JSON.stringify({ ...scope.allowedMatters, 'guangdong-hrss': existingIds }), license.id);
     }
   }
   const upsert = database.prepare(`INSERT INTO system_matters(id,system_id,name,department_id,department_name,department_order,matter_order,created_at)

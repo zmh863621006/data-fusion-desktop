@@ -13,6 +13,13 @@ const context={page:1,pageSize:200,filters:{}};
 const raw=(id:string)=>({bce097:id,aab004:'测试单位',aac147:'TEST-ID',aac003:'列表姓名',bce076:id,bce324:id,cdc151:id,bdzz77:id,CCD002:id,aab998:'UNIT',bae062:'2026-01-01'});
 const originalMatters=()=>HRSS_MATTER_DEFINITIONS.filter(m=>m.departmentId!=='subdistrict-office');
 
+it('does not fall back to a human-resources list when a street handling adapter has not been verified',async()=>{
+  const request=vi.fn(async()=>({total:0,rows:[]}));
+  const original=definition('unemployment'),street=definition('street-unemployment');
+  await expect(queryHrssLedger({request},{...street,queryAvailable:undefined,sources:original.sources},context,now)).rejects.toThrow('办理记录查询');
+  expect(request).not.toHaveBeenCalled();
+});
+
 describe('广东人社台账目录和列表投影',()=>{
   it('covers the 18 ledgers with Chinese labels, privacy flags and no detail-only education fields',()=>{
     expect(originalMatters()).toHaveLength(18);

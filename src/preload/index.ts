@@ -74,6 +74,13 @@ const desktopApi = {
     openDashboard: (): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.hrssDashboardOpen),
     closeDashboard: (): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.hrssDashboardClose),
   },
+  windowWorkload: {
+    get: (filters: import('../core/hrss/window-workload').WindowWorkloadFilters): Promise<import('../main/window-workload-service').WindowWorkloadPreview> => ipcRenderer.invoke(IPC_CHANNELS.windowWorkloadGet, filters),
+    open: (): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.windowWorkloadOpen),
+    close: (): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.windowWorkloadClose),
+    export: (filters: import('../core/hrss/window-workload').WindowWorkloadFilters): Promise<ExportResult | null> => ipcRenderer.invoke(IPC_CHANNELS.windowWorkloadExport, filters),
+    openFolder: (path: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.windowWorkloadFolder, path),
+  },
   publications: {
     open: (platformId: PublicationPlatformId): Promise<SourceTabsState> => ipcRenderer.invoke(IPC_CHANNELS.publicationOpen, platformId),
   },

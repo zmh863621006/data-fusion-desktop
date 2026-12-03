@@ -47,7 +47,8 @@ describe('matter menu IPC serialization boundary', () => {
     expect(() => structuredClone(payload)).not.toThrow();
     expect(JSON.parse(JSON.stringify(payload)).map((matter: { id: string }) => matter.id)).toEqual(plugin.matters.map((matter) => matter.id));
     for (const matter of payload) {
-      for (const key of ['query', 'getDetail', 'createDefaultContext', 'mergeRecord', 'queryAvailable']) expect(matter).not.toHaveProperty(key);
+      for (const key of ['query', 'getDetail', 'createDefaultContext', 'mergeRecord']) expect(matter).not.toHaveProperty(key);
+      if (Object.hasOwn(matter, 'queryAvailable')) { expect(plugin.id).toBe('guangdong-hrss'); expect(matter.queryAvailable).toBe(false); }
     }
   });
 
@@ -91,7 +92,7 @@ describe('matter menu IPC serialization boundary', () => {
     expect((await list('government-info')).map((matter) => matter.id)).toEqual([allowed]);
   });
 
-  it('lists the remaining population matter normally and rejects its run before creating a task', async () => {
+  it('lists catalogued matters and rejects unverified query adapters before creating a task', async () => {
     let count = 0;
     const run = fixtures.handlers.get(IPC_CHANNELS.matterRun)!;
     for (const plugin of addedCatalogs) {
@@ -100,11 +101,12 @@ describe('matter menu IPC serialization boundary', () => {
       for (const matter of added) {
         count++;
         expect(menu.find(item => item.id === matter.id)).toMatchObject({ name: matter.name, executionMode: 'one-click-return' });
-        expect(menu.find(item => item.id === matter.id)).not.toHaveProperty('dateFilter');
+        if (plugin.id === 'guangdong-hrss') expect(menu.find(item => item.id === matter.id)).toMatchObject({ queryAvailable: false, dateFilter: { mode: 'pending' } });
+        else expect(menu.find(item => item.id === matter.id)).not.toHaveProperty('dateFilter');
         await expect(run(trustedEvent, plugin.id, matter.id, matter.createDefaultContext!())).rejects.toThrow('当前事项暂时无法回流');
       }
     }
-    expect(count).toBe(1);
+    expect(count).toBe(19);
     expect(fixtures.tasksRun).not.toHaveBeenCalled();
   });
 

@@ -1,4 +1,7 @@
 import type { BusinessMatter } from '../query/types';
+import { hrssBaseMatterId, isHrssStreetMatter } from './matter-scopes';
+
+const unverifiedStreetMatter = (matterId: string) => isHrssStreetMatter(matterId) && hrssBaseMatterId(matterId) !== matterId;
 
 function localDate(time: number): string { return new Date(time + 8 * 3_600_000).toISOString().slice(0, 10); }
 
@@ -8,6 +11,7 @@ export function hrssDefaultDateFilters(_matterId: string, now = Date.now()): { s
 }
 
 export function hrssDateFilter(matterId: string): NonNullable<BusinessMatter['dateFilter']> {
+  if (unverifiedStreetMatter(matterId)) return { mode: 'pending', message: '保留所选日期，登录核对后用于办件查询。' };
   const basis = hrssDateBasis(matterId);
   if (basis) return { mode: 'applied', message: matterId === 'youth-internship-agreement'
     ? '审核列表按申请日期、查询列表按见习开始日期筛选；两个列表分别保留。'
@@ -25,6 +29,7 @@ const SUBDISTRICT_IDS = new Set(['enterprise-hiring-difficult-personnel-subsidy'
 
 /** Match actual source controls, rather than assuming every list uses application dates. */
 export function hrssDateBasis(matterId: string): { field: string; label: string } | undefined {
+  if (unverifiedStreetMatter(matterId)) return undefined;
   if (matterId === 'unemployment') return { field: 'bce089', label: '登记日期' };
   if (matterId === 'employment-difficulty-recognition') return { field: 'cdc138', label: '申请日期' };
   if (matterId === 'youth-internship-unit') return { field: 'cdc111', label: '申请日期' };
@@ -52,6 +57,7 @@ export function validateHrssDateFilters(filters: Record<string, unknown>): void 
 export function hrssReturnDateDetails(matterId: string, filters: Record<string, unknown>): Record<string, unknown> {
   validateHrssDateFilters(filters);
   const requested = { requestedStartDate: filters.startDate, requestedEndDate: filters.endDate };
+  if (unverifiedStreetMatter(matterId)) return { ...requested, dateFilterStatus: 'pending', dateScope: 'blocked-unverified-handling' };
   const basis = hrssDateBasis(matterId);
   if (basis) return { ...requested, dateFilterStatus: 'applied', dateBasis: basis.field, dateBasisLabel: basis.label,
     startDate: filters.startDate, endDate: filters.endDate };
@@ -63,6 +69,7 @@ export function hrssTaskDateLabel(details?: Record<string, unknown>): string {
     if (details.dateScope === 'original-list-no-date') return '按原列表条件回流（未按日期筛选）';
     const start = typeof details.requestedStartDate === 'string' ? details.requestedStartDate : '—';
     const end = typeof details.requestedEndDate === 'string' ? details.requestedEndDate : '—';
+    if (details.dateScope === 'blocked-unverified-handling') return `所选 ${start} 至 ${end}（办理记录查询尚待核对）`;
     if (details.dateScope === 'blocked-unverified-date') return `所选 ${start} 至 ${end}（原站日期条件未确认，已暂停回流）`;
     return `所选 ${start} 至 ${end}（日期筛选待接入）；本批次按${details.dateScope === 'current-month' ? '原规则的本月范围' : '原列表条件'}回流`;
   }

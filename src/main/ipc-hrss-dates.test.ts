@@ -12,17 +12,19 @@ const plugin = createGuangdongHrssPlugin({ now: () => Date.parse('2026-11-05T01:
 const frame = {}, event = { sender: { id: 7, mainFrame: frame }, senderFrame: frame };
 beforeEach(() => { vi.clearAllMocks(); f.handlers.clear(); registerIpcHandlers(() => 7); });
 
-it('serializes date controls and accurately distinguishes the two unverified date integrations', async () => {
+it('serializes two department menus while separating existing date rules from unverified street adapters', async () => {
   const matters = await f.handlers.get(IPC_CHANNELS.mattersList)!(event, 'guangdong-hrss');
-  expect(matters).toHaveLength(22); expect(() => structuredClone(matters)).not.toThrow();
+  expect(matters).toHaveLength(40); expect(() => structuredClone(matters)).not.toThrow();
   expect(matters.every((matter: any) => matter.querySchema.length === 2)).toBe(true);
-  expect(matters.filter((matter: any) => matter.dateFilter?.mode === 'pending').map((matter:any)=>matter.id).sort()).toEqual(['one-time-job-expansion-subsidy','poverty-alleviation-personnel']);
+  const existing = matters.filter((matter: any) => !matter.id.startsWith('street-'));
+  expect(existing.filter((matter: any) => matter.dateFilter?.mode === 'pending').map((matter:any)=>matter.id).sort()).toEqual(['one-time-job-expansion-subsidy','poverty-alleviation-personnel']);
+  expect(matters.filter((matter: any) => matter.id.startsWith('street-')).every((matter: any) => matter.queryAvailable === false && matter.dateFilter?.mode === 'pending')).toBe(true);
   const poverty=matters.find((matter:any)=>matter.id==='poverty-alleviation-personnel');
   expect(poverty.dateFilter.message).toBe('');
   expect(poverty.defaultFilters).toEqual({startDate:'2026-11-01',endDate:'2026-11-05'});
   const streetMatters = matters.filter((matter: any) => matter.departmentId === 'subdistrict-office');
-  expect(streetMatters).toHaveLength(4);
-  expect(streetMatters.every((matter: any) => matter.dateFilter.mode==='applied')).toBe(true);
+  expect(streetMatters).toHaveLength(22);
+  expect(streetMatters.filter((matter: any) => !matter.id.startsWith('street-')).every((matter: any) => matter.dateFilter.mode==='applied')).toBe(true);
 });
 
 it('saves effective remote dates and their business-specific basis', async () => {
