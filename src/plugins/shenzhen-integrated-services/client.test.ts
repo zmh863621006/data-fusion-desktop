@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const electron = vi.hoisted(() => ({ fetch: vi.fn(), fromPartition: vi.fn() }));
 vi.mock('electron', () => ({ session: { fromPartition: electron.fromPartition } }));
 import { ShenzhenIntegratedClient } from './client';
-import { SHENZHEN_ORIGIN, SHENZHEN_PARTITION } from './catalog';
+import { SHENZHEN_ORIGIN, SHENZHEN_PARTITION, SHENZHEN_MATTERS, SHENZHEN_SYSTEM_ID } from './catalog';
+import { queryShenzhenCases } from './query';
+import { HandlingCacheStore } from '../../main/query-handling-cache';
+import { NodeSqliteDriver } from '../../core/storage/database';
 
 const token = 'synthetic-qa-token-a';
 const freshToken = 'synthetic-qa-token-b';
@@ -25,6 +28,41 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('Shenzhen read-only transport and credentials', () => {
+  it('retains the verified account after a retried list timeout, then queries and commits reusable history successfully', async () => {
+    const matter = SHENZHEN_MATTERS.find(item => item.id === 'small-enterprise-social-insurance-subsidy')!;
+    const row = { ywlsh: 'PROCESS', lsh: 'APPLICATION', sxid: matter.sourceIds[0], sxmc: matter.name,
+      kqsj: '2026-12-01 09:00:00', bjsj: '2026-12-03 10:00:00', ywzt: '办理成功', dqhj: '9' };
+    let listAttempts = 0, historyCalls = 0;
+    const client = new ShenzhenIntegratedClient({ fetcher: vi.fn(async (url: string) => {
+      if (url.endsWith('/getUserInfoByToken')) return reply(identity);
+      if (url.endsWith('/queryBusiInstanceLog')) { historyCalls++; return reply([]); }
+      if (++listAttempts === 1) throw Object.assign(new Error('synthetic timeout'), { name: 'TimeoutError' });
+      return reply([row]);
+    }) }); client.acceptToken(token);
+    await client.validateSession(); const originalScope = client.handlingCacheScope();
+    const db = new NodeSqliteDriver(':memory:');
+    try {
+      const store = new HandlingCacheStore(db); await store.initialize();
+      const cache = store.bind(SHENZHEN_SYSTEM_ID, matter.id, () => client.handlingCacheScope())!;
+      const context = { page: 1, pageSize: 10, filters: { startDate: '2026-12-01', endDate: '2026-12-03' }, handlingCache: cache };
+      const first = await queryShenzhenCases(client, matter, context);
+      expect(listAttempts).toBe(2); expect(client.handlingCacheScope()).toBe(originalScope);
+      await db.transaction(async () => { cache.assertCurrent(); await cache.save(first.rows); });
+      expect(await cache.load(first.rows[0].recordKey)).toMatchObject({ handlingRecordCount: 0, handlingRecordStatus: 'collected' });
+      await queryShenzhenCases(client, matter, context);
+      expect(historyCalls).toBe(1); expect(listAttempts).toBe(3);
+    } finally { await db.close(); }
+  });
+  it('keeps verified identity on ordinary business errors while explicit expiry still clears it', async () => {
+    let phase: 'identity' | 'ordinary-error' | 'expired' = 'identity';
+    const { client } = ready(vi.fn(async () => phase === 'identity' ? reply(identity)
+      : phase === 'ordinary-error' ? reply({}, 'BUSINESS_ERROR') : reply({}, '401')));
+    await client.validateSession(); const verified = client.handlingCacheScope();
+    phase = 'ordinary-error'; await expect(client.list({})).rejects.toMatchObject({ code: 'REMOTE_REQUEST_FAILED' });
+    expect(client.handlingCacheScope()).toBe(verified);
+    phase = 'expired'; await expect(client.list({})).rejects.toMatchObject({ code: 'SESSION_EXPIRED' });
+    expect(client.handlingCacheScope()).toBeNull();
+  });
   it('binds handling reuse to a probed source user and clears that identity across credential changes', async () => {
     let userId='same-user';const {client}=ready(vi.fn(async()=>reply({...identity,userId})));
     expect(client.handlingCacheScope()).toBeNull();await client.validateSession();const first=client.handlingCacheScope();expect(first).toMatch(/^[a-f0-9]{64}$/);

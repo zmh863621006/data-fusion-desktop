@@ -79,6 +79,7 @@ const desktopApi = {
     save: (systemId: string, enabled: boolean): Promise<import('../core/hrss/auto-return').WindowAutoReturnState> => ipcRenderer.invoke(IPC_CHANNELS.windowAutoReturnSave, systemId, enabled),
   },
   windowWorkload: {
+    access: (): Promise<{ scopeKey: string; allowExport: boolean }> => ipcRenderer.invoke(IPC_CHANNELS.windowWorkloadAccess),
     get: (filters: import('../core/hrss/window-workload').WindowWorkloadFilters): Promise<import('../main/window-workload-service').WindowWorkloadPreview> => ipcRenderer.invoke(IPC_CHANNELS.windowWorkloadGet, filters),
     open: (): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.windowWorkloadOpen),
     close: (): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.windowWorkloadClose),

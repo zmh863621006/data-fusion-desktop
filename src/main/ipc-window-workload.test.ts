@@ -1,9 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const f = vi.hoisted(() => ({ handlers: new Map<string, (...args: any[]) => Promise<unknown>>(),
-  read: vi.fn(async () => ({})), export: vi.fn(async () => null), folder: vi.fn(async () => 'safe-directory'), openFolder: vi.fn(async () => {}),
+  read: vi.fn(async () => ({})), access: vi.fn(async () => ({ scopeKey: 'test', allowExport: true })), export: vi.fn(async () => null), folder: vi.fn(async () => 'safe-directory'), openFolder: vi.fn(async () => {}),
   contents: 9 as number | undefined, open: vi.fn(), close: vi.fn() }));
 vi.mock('electron', () => ({ ipcMain: { handle: (channel: string, listener: any) => f.handlers.set(channel, listener) }, BrowserWindow: class {} }));
-vi.mock('./runtime', () => ({ appRuntime: { windowWorkload: f.read, exportWindowWorkload: f.export, exportFolder: f.folder } }));
+vi.mock('./runtime', () => ({ appRuntime: { windowWorkload: f.read, windowWorkloadAccess: f.access, exportWindowWorkload: f.export, exportFolder: f.folder } }));
 vi.mock('./export-folder', () => ({ openExportFolder: f.openFolder }));
 import { registerIpcHandlers } from './ipc';
 import { IPC_CHANNELS } from '../core/ipc/channels';
@@ -13,12 +13,13 @@ beforeEach(() => { vi.clearAllMocks(); f.handlers.clear(); f.contents = 9; f.rea
     hrssDashboard: { contentsId: () => 8, open: vi.fn(), close: vi.fn() } }); });
 
 it('accepts only the main app and this dashboard main frame for data and exports', async () => {
-  for (const channel of [IPC_CHANNELS.windowWorkloadGet, IPC_CHANNELS.windowWorkloadExport]) {
+  for (const channel of [IPC_CHANNELS.windowWorkloadGet, IPC_CHANNELS.windowWorkloadAccess, IPC_CHANNELS.windowWorkloadExport]) {
     const invoke = f.handlers.get(channel)!;
     await invoke(event(7), {}); await invoke(event(9), {});
     for (const rejected of [event(8), event(10), event(7, false), event(9, false)]) await expect(invoke(rejected, {})).rejects.toThrow('非受信');
   }
   expect(f.read).toHaveBeenCalledTimes(2); expect(f.export).toHaveBeenCalledTimes(2);
+  expect(f.access).toHaveBeenCalledTimes(2);
   f.contents = undefined;
   await expect(f.handlers.get(IPC_CHANNELS.windowWorkloadGet)!(event(9), {})).rejects.toThrow('非受信');
 });

@@ -32,14 +32,15 @@ export class HandlingCacheStore {
       save: async rows => {
         assertCurrent();
         for (const row of rows) {
-          if (typeof row.recordKey !== 'string') continue;
+          const key = row.handlingCacheKey ?? row.recordKey;
+          if (typeof key !== 'string') continue;
           if (row.handlingCacheVersion !== 1 || typeof row.handlingCacheFingerprint !== 'string'
             || row.handlingRecordStatus !== 'collected' || !Array.isArray(row.handlingRecords)
-            || row.handlingRecordCount !== row.handlingRecords.length) { await invalidate(row.recordKey); continue; }
+            || row.handlingRecordCount !== row.handlingRecords.length) { await invalidate(key); continue; }
           const data = Object.fromEntries(['handlingCacheVersion', 'handlingCacheFingerprint', 'handlingRecordStatus', 'handlingRecordCount', 'handlingRecords'].map(key => [key, row[key]]));
           await this.database.run(`INSERT INTO query_handling_cache VALUES(?,?,?,?,?,?)
             ON CONFLICT(system_id,matter_id,account_scope,record_key) DO UPDATE SET data_json=excluded.data_json,updated_at=excluded.updated_at`,
-          [...params(row.recordKey), JSON.stringify(data), Date.now()]);
+          [...params(key), JSON.stringify(data), Date.now()]);
           assertCurrent();
         }
       },

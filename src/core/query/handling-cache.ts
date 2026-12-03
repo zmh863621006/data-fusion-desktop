@@ -31,7 +31,7 @@ function reuse(current: Record<string, unknown>, cached: Record<string, unknown>
 export async function readCachedHandling(current: Record<string, unknown>, fingerprint: string | undefined,
   cache?: HandlingCacheReader, signal?: AbortSignal, previous?: Record<string, unknown>): Promise<Record<string, unknown> | null> {
   cancelled(signal);
-  const key = String(current.recordKey);
+  const key = String(current.handlingCacheKey ?? current.recordKey);
   if (!fingerprint) {
     await cache?.invalidate?.(key); cancelled(signal); return null;
   }

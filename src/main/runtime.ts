@@ -20,7 +20,7 @@ import { EQUIPMENT_SYSTEM_ID, EQUIPMENT_SYSTEM_NAME, EQUIPMENT_VERSION } from '.
 import { createFoodDrugPlugin } from '../plugins/guangdong-food-drug';
 import { FOOD_DRUG_SYSTEM_ID, FOOD_DRUG_SYSTEM_NAME, FOOD_DRUG_VERSION } from '../plugins/guangdong-food-drug/catalog';
 import { buildHrssDashboard } from '../core/hrss/dashboard';
-import { isHrssHumanResourcesMatter } from '../core/hrss/matter-scopes';
+import { isHrssHumanResourcesMatter, isHrssStreetMatter } from '../core/hrss/matter-scopes';
 import { requireAuthenticatedSession } from '../core/session/require-authenticated';
 import { hrssStreetSubsidyBusType } from '../core/hrss/handling-records';
 import { canonicalHrssSubsidyRows } from '../core/hrss/subsidy-identity';
@@ -636,6 +636,7 @@ export class AppRuntime {
   }
 
   async windowWorkload(filters?: unknown) { return this.workloadService().preview(filters); }
+  async windowWorkloadAccess() { return this.workloadService().access(); }
 
   async exportWindowWorkload(filters: unknown) {
     const grant = await this.currentGrant();
@@ -858,7 +859,7 @@ export class AppRuntime {
         ? await bindSessionCheckpoint(this.checkpoints, { taskId: context.taskId, resumeTaskId: queryContext.resumeFromTaskId,
           systemId, matterId, filters: queryContext.filters, snapshot: () => plugin.sessionRecovery!.snapshot() }) : undefined;
       if (checkpoint) queryContext.checkpoint = checkpoint;
-      if (['guangdong-hrss', SHENZHEN_SYSTEM_ID].includes(systemId) && plugin.sessionRecovery?.handlingCacheScope) {
+      if ((systemId === SHENZHEN_SYSTEM_ID || systemId === 'guangdong-hrss' && isHrssStreetMatter(matterId)) && plugin.sessionRecovery?.handlingCacheScope) {
         handlingCache = this.handlingCacheStore?.bind(systemId, shenzhenRecordMatterId(systemId, matterId), () => plugin.sessionRecovery!.handlingCacheScope!());
         queryContext.handlingCache = handlingCache;
       }
@@ -882,7 +883,7 @@ export class AppRuntime {
         } });
         if (context.signal.aborted) throw new Error('任务已取消');
         await checkpoint?.assertCurrent();
-    handlingCache?.assertCurrent();
+        handlingCache?.assertCurrent();
         const skippedRequests = Number.isSafeInteger(result.skippedRequestCount) && result.skippedRequestCount! > 0
           ? result.skippedRequestCount! : 0;
         const skippedRecords = Number.isSafeInteger(result.skippedRecordCount) && result.skippedRecordCount! > 0
@@ -982,7 +983,10 @@ export class AppRuntime {
       ? `。另有 ${undated} 笔所选日期类型的时间无法确认，未纳入本批次，请在原系统核对。`
       : `。另有 ${undated} 条许可决定日期无法确认，未纳入本批次。可清空日期回流后核对。` : '';
     const incompleteHandlingCount = systemId === SHENZHEN_SYSTEM_ID ? result.rows.filter(row => row.handlingRecordStatus === 'failed').length : 0;
-    context.report({ current: 4, total: 4, recordCount: summary.total, message: `回流完成，共 ${summary.total} 条${incompleteHandlingCount ? `，办理过程待补齐${incompleteHandlingCount}笔` : ''}${warning}` });
+    const skippedRequests = systemId === SHENZHEN_SYSTEM_ID && Number.isSafeInteger(result.skippedRequestCount) && result.skippedRequestCount! > 0 ? result.skippedRequestCount! : 0;
+    const gaps = { ...(incompleteHandlingCount || skippedRequests ? { partial: true } : {}),
+      ...(incompleteHandlingCount ? { skippedRecords: incompleteHandlingCount } : {}), ...(skippedRequests ? { skippedRequests } : {}) };
+    context.report({ current: 4, total: 4, recordCount: summary.total, ...gaps, message: `回流完成，共 ${summary.total} 条${incompleteHandlingCount ? `，办理过程待补齐${incompleteHandlingCount}笔` : ''}${warning}` });
     return {
       total: summary.total,
       inserted: summary.inserted,

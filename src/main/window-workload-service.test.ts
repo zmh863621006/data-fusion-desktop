@@ -17,6 +17,15 @@ function dependencies(records: StoredRecord[] = []): WindowWorkloadDependencies 
   return { grant: vi.fn(async () => grant()), matters: vi.fn(id => id === systemId ? [matter('unemployment'), matter(street), matter('street-poverty-alleviation-personnel')] : []),
     read: vi.fn(async () => ({ records, coverage: [{ systemId, matterId: street, hasData: true, lastSuccessAt: Date.now() }] })) };
 }
+it('checks view/export/scope changes without reading or recomputing business data', async () => {
+  const deps = dependencies(); let current = grant(); deps.grant = vi.fn(async () => current);
+  const service = new WindowWorkloadService(deps), first = await service.access();
+  expect(first.scopeKey).toMatch(/^[a-f0-9]{64}$/); expect(first.allowExport).toBe(true); expect(deps.read).not.toHaveBeenCalled();
+  current = { ...current, allowExport: false }; const changed = await service.access(); expect(changed.scopeKey).not.toBe(first.scopeKey); expect(changed.allowExport).toBe(false);
+  current = { ...current, allowWindowWorkload: false }; await expect(service.access()).rejects.toThrow('LICENSE_FEATURE_DENIED');
+  current = grant(['unemployment']); await expect(service.access()).rejects.toThrow('LICENSE_MATTER_DENIED');
+  expect(deps.read).not.toHaveBeenCalled();
+});
 
 it('reads only authorized window matters and never includes human-resources lists', async () => {
   const deps = dependencies([row(1)]);

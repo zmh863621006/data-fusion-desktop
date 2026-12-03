@@ -52,15 +52,23 @@ describe('HRSS complete-list transaction and aggregate boundary', () => {
 
   it('injects account-bound history storage, commits it with records, and emits local refresh notifications', async () => {
     const cache = new HandlingCacheStore(database); await cache.initialize(); Object.assign(runtime, { handlingCacheStore: cache });
+    const street = 'street-startup-rent-subsidy';
     const plugin = runtime.plugins.get(systemId)!; runtime.plugins.unregister(systemId);
-    runtime.plugins.register({ ...plugin, sessionRecovery: { ...plugin.sessionRecovery!, handlingCacheScope: () => 'a'.repeat(64) } });
+    runtime.plugins.register({ ...plugin, matters: [{ ...plugin.matters[0], id: street }], sessionRecovery: { ...plugin.sessionRecovery!, handlingCacheScope: () => 'a'.repeat(64) } });
+    vi.mocked(runtime.currentGrant).mockResolvedValue({ licenseId: 'hrss-test', expiresAt: Date.now() + 60_000, allowedSystems: [systemId], allowedMatters: { [systemId]: [street] } });
     rows = [{ ...rows[0], handlingCacheVersion: 1, handlingCacheFingerprint: 'source-evidence', handlingRecordStatus: 'collected', handlingRecordCount: 0, handlingRecords: [] }];
     const seen: unknown[] = [], notify = vi.fn(), unsubscribe = runtime.onRecordsChanged(notify);
     query.mockImplementation(async context => { seen.push(await context.handlingCache.load(rows[0].recordKey)); return { rows, total: 1, page: 1, pageSize: 200 }; });
-    await execute(); await execute(); unsubscribe();
+    const run = () => runtime.tasks.run('窗口回流测试', context => runtime.runOneClickReturn(systemId, street, context), { type: 'data-return', systemId, matterId: street });
+    await run(); await run(); unsubscribe();
     expect(seen[0]).toBeNull(); expect(seen[1]).toMatchObject({ handlingRecordStatus: 'collected', handlingCacheFingerprint: 'source-evidence' });
-    expect(notify.mock.calls).toEqual([[{ systemId, matterId }], [{ systemId, matterId }]]);
+    expect(notify.mock.calls).toEqual([[{ systemId, matterId: street }], [{ systemId, matterId: street }]]);
     const tasks = runtime.tasks.list(); expect(tasks).toHaveLength(2); expect(tasks.every(task => task.progress.recordCount === 1)).toBe(true);
+  });
+  it('does not bind or write the handling cache for human-resources list-only returns', async () => {
+    const cache = { bind: vi.fn() }; Object.assign(runtime, { handlingCacheStore: cache });
+    const task = await execute(); expect(task.status).toBe('completed'); expect(cache.bind).not.toHaveBeenCalled();
+    expect(query.mock.calls[0][0].handlingCache).toBeUndefined();
   });
 
   it('queues overlapping HRSS returns until the preceding query and commit both finish', async () => {

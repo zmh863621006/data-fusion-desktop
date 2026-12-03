@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WindowAutoReturnState } from '../../core/hrss/auto-return';
-import { WindowAutoReturnControl, WindowAutoReturnStatus, subscribeWindowWorkloadRefresh, windowAutoReturnNeedsRefresh, windowAutoReturnStatusText } from './WindowAutoReturn';
+import { WindowAutoReturnControl, WindowAutoReturnStatus, shortWindowAutoReturnError, subscribeWindowWorkloadRefresh, windowAutoReturnNeedsRefresh, windowAutoReturnStatusText } from './WindowAutoReturn';
 
 function state(patch: Partial<WindowAutoReturnState> = {}): WindowAutoReturnState {
   return { systemId: 'guangdong-hrss', enabled: false, running: false, status: 'off', lastStartedAt: null,
@@ -42,6 +42,19 @@ describe('system-scoped annual window auto-return controls', () => {
     expect(windowAutoReturnNeedsRefresh([running], [{ ...running, taskCounts: { ...running.taskCounts, queued: 2, completed: 1 } }])).toBe(true);
     expect(windowAutoReturnNeedsRefresh([running], [{ ...running, status: 'completed', running: false }])).toBe(true);
     expect(windowAutoReturnNeedsRefresh([running], [])).toBe(false);
+  });
+  it('shows actionable short errors and outcome counts with the existing batch task entry', () => {
+    const attention = state({ status: 'attention', lastError: '查询会话已过期，请重新登录后继续', lastBatchId: 'LOCAL-BATCH',
+      incompleteMatterCount: 2, taskCounts: { queued: 0, running: 0, paused: 0, completed: 14, failed: 1, cancelled: 1, total: 16 } });
+    const html = renderToStaticMarkup(<WindowAutoReturnControl state={attention} onToggle={() => {}} onViewBatch={() => {}} />);
+    for (const label of ['查询会话已过期，请重新登录后继续', '失败 1 项', '缺项 2 项', '已取消 1 项', '查看本轮任务']) expect(html).toContain(label);
+    const dashboard = renderToStaticMarkup(<WindowAutoReturnStatus states={[attention]} />);
+    expect(dashboard).toContain('缺项 2 项'); expect(dashboard).not.toContain('<button');
+    expect(shortWindowAutoReturnError('内容'.repeat(80))).toHaveLength(91);
+    for (const secret of ['HTTP 500: <html><body>PRIVATE-BODY</body></html>', '原站响应：{"token":"PRIVATE-BODY"}', 'Authorization: PRIVATE-BODY']) {
+      expect(shortWindowAutoReturnError(secret)).not.toContain('PRIVATE-BODY');
+    }
+    expect(shortWindowAutoReturnError('请重试 https://example.test/?token=PRIVATE')).not.toContain('PRIVATE');
   });
 });
 

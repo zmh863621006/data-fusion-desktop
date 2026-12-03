@@ -5,6 +5,7 @@ import { isHrssStreetMatter } from '../core/hrss/matter-scopes';
 import { buildWindowWorkload, normalizeWindowWorkloadFilters, type WindowWorkloadData, type WindowWorkloadScope } from '../core/hrss/window-workload';
 import { SHENZHEN_SYSTEM_ID, shenzhenRecordMatterId } from '../plugins/shenzhen-integrated-services/catalog';
 import { assertFeatureLicensed } from '../core/license/gate';
+import { createHash } from 'node:crypto';
 
 export interface WindowWorkloadPreview extends WindowWorkloadData {
   cases: Array<WindowWorkloadData['cases'][number] & { historyTruncated?: boolean }>;
@@ -35,9 +36,7 @@ export class WindowWorkloadService {
     return grant;
   }
 
-  async full(input: unknown): Promise<WindowWorkloadData> {
-    const filters = normalizeWindowWorkloadFilters(input);
-    const grant = await this.activeGrant();
+  private scopes(grant: LicenseGrant) {
     const scopes: Array<ReadScope & { matterName: string; queryAvailable?: boolean }> = [];
     for (const systemId of ['guangdong-hrss', SHENZHEN_SYSTEM_ID]) {
       if (!grant.allowedSystems.includes(systemId)) continue;
@@ -48,6 +47,19 @@ export class WindowWorkloadService {
           matterName: matter.name, queryAvailable: matter.queryAvailable });
       }
     }
+    return scopes;
+  }
+
+  /** A lightweight access heartbeat; never reads or rebuilds business data. */
+  async access(): Promise<{ scopeKey: string; allowExport: boolean }> {
+    const grant = await this.activeGrant();
+    if (!this.scopes(grant).length) throw new Error('LICENSE_MATTER_DENIED: 当前授权不包含窗口办件业务');
+    return { scopeKey: createHash('sha256').update(windowWorkloadPermissionKey(grant)).digest('hex'), allowExport: Boolean(grant.allowExport) };
+  }
+
+  async full(input: unknown): Promise<WindowWorkloadData> {
+    const filters = normalizeWindowWorkloadFilters(input);
+    const grant = await this.activeGrant(), scopes = this.scopes(grant);
     if (!scopes.length || filters.systemId && !scopes.some(scope => scope.systemId === filters.systemId)) {
       throw new Error('LICENSE_MATTER_DENIED: 当前授权不包含所选窗口办件业务');
     }

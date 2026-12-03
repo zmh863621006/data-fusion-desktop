@@ -59,7 +59,7 @@ export class ReturnBatchService {
     try {return await operation();} finally {release();}
   }
 
-  async submit(systemInput:unknown,input:unknown,resumeTasks?:ReadonlyMap<string,string>,automatic=false,automaticGuard?:()=>Promise<void>):Promise<ReturnBatchCreated> {
+  async submit(systemInput:unknown,input:unknown,resumeTasks?:ReadonlyMap<string,string>,automatic=false,automaticGuard?:(phase?:'enqueue'|'execute')=>Promise<void>):Promise<ReturnBatchCreated> {
     const systemId=parseIdentifier(systemInput,'系统标识'),selection=parseReturnBatchInput(input);
     return this.serialized(async()=>{
       const plugin=this.dependencies.plugin(systemId);
@@ -87,7 +87,7 @@ export class ReturnBatchService {
         || object(task.details?.returnContext) && object(task.details.returnContext.filters) && returnTaskFingerprint(systemId,plan.matterId,task.details.returnContext.filters)===plan.key))) problems.push(`${plan.name}：相同条件的任务已在队列中`);
       if (problems.length) throw invalid(problems.join('\n'));
       requireAuthenticatedSession(await plugin.getSessionState());
-      if (automatic) await automaticGuard?.();
+      if (automatic) await automaticGuard?.('enqueue');
       this.dependencies.tasks().resumeSystem(systemId);
       const batchId=randomUUID();
       const created=await this.dependencies.tasks().enqueueBatch(plans.map((plan,index)=>({
@@ -101,7 +101,7 @@ export class ReturnBatchService {
           try {
             const grant = await this.dependencies.requireLicense(systemId,plan.matterId);
             if (automatic) assertFeatureLicensed(grant, 'auto-sync');
-            if (automatic) await automaticGuard?.();
+            if (automatic) await automaticGuard?.('execute');
             context.signal.throwIfAborted();
             return await this.dependencies.execute(systemId,plan.matterId,context,structuredClone(plan.query));
           }

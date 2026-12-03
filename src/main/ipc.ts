@@ -230,6 +230,9 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
   handle(IPC_CHANNELS.windowWorkloadGet, async (event, filters: unknown) => {
     trustedWorkload(event); return appRuntime.windowWorkload(filters);
   });
+  handle(IPC_CHANNELS.windowWorkloadAccess, async event => {
+    trustedWorkload(event); return appRuntime.windowWorkloadAccess();
+  });
   handle(IPC_CHANNELS.windowAutoReturnState, async (event, systemId: unknown) => {
     trustedWorkload(event);
     const id = parseIdentifier(systemId, '系统标识');

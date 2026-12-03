@@ -27,6 +27,7 @@ export class WindowAutoReturnService {
   private readonly pending = new Set<string>();
   private readonly starting = new Set<string>();
   private readonly versions = new Map<string, number>();
+  private readonly switchVersions = new Map<string, number>();
   private readonly operations = new Set<Promise<unknown>>();
   private stopped = false;
   private timer?: ReturnType<typeof setInterval>;
@@ -78,6 +79,7 @@ export class WindowAutoReturnService {
       lastStartedAt: plan.last_started_at, lastBatchId: plan.last_batch_id, lastError: plan.last_error,
       eligibleMatterCount: selected.eligible.length, unavailableMatterCount: selected.unavailable,
       canEnable: Boolean(grant.allowAutoSync) && selected.eligible.length > 0, taskCounts: counts, processedRecords,
+      incompleteMatterCount: tasks.filter(taskHasGaps).length,
       currentMatterName: current?.name, lastMessage: current?.progress.message
         ?? (this.pending.has(id) && !this.starting.has(id) ? '等待当前系统任务完成后自动回流' : undefined) };
   }
@@ -90,6 +92,7 @@ export class WindowAutoReturnService {
       if (!this.selection(id, grant).eligible.length) throw new Error('当前没有可自动回流的窗口业务');
     }
     this.versions.set(id, (this.versions.get(id) ?? 0) + 1);
+    this.switchVersions.set(id, (this.switchVersions.get(id) ?? 0) + 1);
     const saveVersion = this.versions.get(id);
     await this.deps.database.run(`INSERT INTO window_auto_return_plans(system_id,enabled) VALUES(?,?)
       ON CONFLICT(system_id) DO UPDATE SET enabled=excluded.enabled,last_error=NULL`, [id, enabled ? 1 : 0]);
@@ -118,6 +121,7 @@ export class WindowAutoReturnService {
     for (const id of [...this.pending]) {
       if (this.stopped) return;
       const version = this.versions.get(id) ?? 0;
+      const switchVersion = this.switchVersions.get(id) ?? 0;
       const plan = await this.plan(id);
       if ((this.versions.get(id) ?? 0) !== version) continue;
       if (!plan.enabled || !this.authenticated.has(id)) { this.pending.delete(id); continue; }
@@ -135,15 +139,27 @@ export class WindowAutoReturnService {
           const selected = this.selection(id, grant);
           if (!selected.eligible.length) throw new Error('当前没有可自动回流的窗口业务');
           if (this.stopped || (this.versions.get(id) ?? 0) !== version || !this.authenticated.has(id)) return;
-          const guard = async () => {
+          let accountScope = this.deps.plugin(id)?.sessionRecovery?.handlingCacheScope?.() ?? null;
+          const guard = async (phase: 'enqueue' | 'execute' = 'enqueue') => {
             const latest = await this.plan(id);
-            if (this.stopped || !latest.enabled || (this.versions.get(id) ?? 0) !== version || !this.authenticated.has(id)) throw new Error('自动回流已关闭或登录状态已变化');
+            if (this.stopped || !latest.enabled || (this.switchVersions.get(id) ?? 0) !== switchVersion || !this.authenticated.has(id)
+              || phase === 'enqueue' && (this.versions.get(id) ?? 0) !== version) throw new Error('自动回流已关闭或登录状态已变化');
+            const plugin = this.deps.plugin(id);
+            let currentScope = plugin?.sessionRecovery?.handlingCacheScope?.() ?? null;
+            if (accountScope && !currentScope && phase === 'execute') {
+              const state = await plugin?.getSessionState();
+              if (this.stopped || (this.switchVersions.get(id) ?? 0) !== switchVersion || !this.authenticated.has(id)
+                || state?.status !== 'authenticated') throw new Error('自动回流已关闭或等待重新登录');
+              currentScope = plugin?.sessionRecovery?.handlingCacheScope?.() ?? null;
+            }
+            if (accountScope && currentScope !== accountScope) throw new Error('原系统账号已切换，请停止旧任务后重新回流');
+            accountScope ??= currentScope;
           };
           await guard();
           const batch = await this.deps.batches().submit(id, { ...windowAutoReturnDates(this.now()), matterIds: selected.eligible.map(matter => matter.id) }, undefined, true, guard);
           // This batch is always registered for status/cancellation, even if disabled during submission.
           await this.deps.database.run('UPDATE window_auto_return_plans SET last_started_at=?,last_batch_id=?,last_error=NULL WHERE system_id=?', [this.now(), batch.batchId, id]);
-          if (this.stopped || (this.versions.get(id) ?? 0) !== version || !(await this.plan(id)).enabled) {
+          if (this.stopped || (this.switchVersions.get(id) ?? 0) !== switchVersion || !(await this.plan(id)).enabled) {
             for (const taskId of batch.taskIds) if (['queued','paused'].includes(this.deps.tasks().get(taskId)?.status ?? '')) this.deps.tasks().cancel(taskId);
           }
         });

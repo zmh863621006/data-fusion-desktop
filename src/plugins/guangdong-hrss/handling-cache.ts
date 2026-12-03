@@ -7,6 +7,12 @@ const text = (value: unknown) => typeof value === 'string' ? value.trim() : type
 const identity = (value: unknown) => { const result = text(value); return result && result.length <= 256 && !/[\s*＊•●\u0000-\u001f]/.test(result) ? result : ''; };
 const terminalSubsidy = new Set(['07', '08', '09', '10', '11', '12', '99']);
 
+/** Application numbers may be assigned or corrected later; bzd417 remains the source history identity. */
+export function hrssHandlingCacheKey(definition: HrssMatterDefinition, source: HrssListSource, raw: Record<string, unknown>): string | undefined {
+  const busType = hrssStreetSubsidyBusType(definition.id), businessId = identity(raw.bzd417);
+  if (busType && businessId) return handlingCacheFingerprint('guangdong-hrss:subsidy-key', [source.id, busType, businessId]);
+}
+
 /** Source list state, never an empty or nonempty history response, establishes completion. */
 export function hrssHandlingCacheFingerprint(definition: HrssMatterDefinition, source: HrssListSource,
   raw: Record<string, unknown>, projected: Record<string, unknown>): string | undefined {

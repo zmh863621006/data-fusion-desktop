@@ -14,6 +14,7 @@ import { SHENZHEN_INSURANCE_MATTER as social, SHENZHEN_POST_MATTER as post, SHEN
 import { mergeShenzhenRecord } from '../plugins/shenzhen-integrated-services/query';
 import { canonicalRecordQuery, visibleRecordMatter } from './shenzhen-record-scope';
 import { ReturnUploadQueue } from '../core/returns/upload-queue';
+import { taskHasGaps } from '../core/tasks/outcome';
 
 const databases: NodeSqliteDriver[] = [];
 afterEach(async () => { for (const db of databases.splice(0)) await db.close(); });
@@ -114,6 +115,8 @@ describe('Shenzhen canonical source scope', () => {
     f.state.rows = [{ ...initial(), businessState: '初审通过', handlingRecordStatus: 'failed', handlingRecordCount: 0, handlingRecords: [] }];
     const second = await f.run(social); expect(second.status).toBe('completed');
     expect(second.result).toMatchObject({ partial: true, incompleteHandlingCount: 1 }); expect(second.progress.message).toContain('办理过程待补齐1笔');
+    const persisted = await f.store.getTask(second.id); expect(persisted?.result).toBeUndefined();
+    expect(persisted?.progress).toMatchObject({ partial: true, skippedRecords: 1, recordCount: 1 }); expect(taskHasGaps(persisted!)).toBe(true);
     const stale = (await f.runtime.listLocalRecords({ systemId, matterId: post })).rows[0].data;
     expect(stale).toMatchObject({ businessState: '初审通过', handlingRecordStatus: 'failed', handlingRecordCount: 1, handlingRecords: history });
     expect((await f.store.listTaskOutput(second.id)).rows[0].data).toEqual(stale);

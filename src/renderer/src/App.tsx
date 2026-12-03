@@ -695,7 +695,8 @@ function Workspace({ license, onLicenseChanged }: { license: LicenseStatus; onLi
           </div>
         </header>
 
-        {['guangdong-hrss', 'shenzhen-integrated-services'].includes(selectedSystemId) && <WindowAutoReturnPanel key={selectedSystemId + '/' + scope} systemId={selectedSystemId} sessionStatus={selectedSystem?.session.status} />}
+        {['guangdong-hrss', 'shenzhen-integrated-services'].includes(selectedSystemId) && <WindowAutoReturnPanel key={selectedSystemId + '/' + scope} systemId={selectedSystemId} sessionStatus={selectedSystem?.session.status}
+          onViewBatch={batchId => { setSelectedReturnBatchId(batchId); setMatterSection('tasks'); }} />}
         {showPractitionerNumbers && numberMatters.length > 0 && <PractitionerNumberPanel key={numberMatters.join('/')} allowedMatters={numberMatters} onClose={() => setShowPractitionerNumbers(false)} />}
         {showSystemCredentials && selectedSystem?.supportsCredentialConfiguration && <SystemCredentialPanel key={selectedSystemId} systemId={selectedSystemId} systemName={selectedSystem?.name ?? '当前业务系统'} onClose={() => setShowSystemCredentials(false)} onLogin={() => { setShowSystemCredentials(false); void login(); }} />}
         {showBatchReturn && selectedSystem && selectedMatter && <BatchReturnPanel key={`${selectedSystemId}/${scope}`}

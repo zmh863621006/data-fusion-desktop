@@ -15,6 +15,9 @@
 .war-status i { width:6px; height:6px; flex:none; border-radius:50%; background:#aaaab0; }
 .war-status.running i { background:var(--accent,#007aff); }
 .war-error { margin:8px 0 0; color:var(--red,#b42328); font-size:12px; line-height:1.6; }
+.war-task-link { min-height:44px; margin:-9px 0 -9px auto; padding:8px 10px; border:0; border-radius:8px; background:transparent; color:var(--accent,#007aff); font:inherit; cursor:pointer; }
+.war-task-link:hover { background:var(--accent-soft,#e8f2ff); }.war-task-link:focus-visible { outline:3px solid #007aff66; outline-offset:2px; }
+.war-outcome { color:#805b24; font-size:11px; }
 .war-dashboard-status { margin-top:14px; padding:13px 16px; border:1px solid var(--ww-line,#e5e5ea); border-radius:12px; background:var(--ww-panel,#fff); font-size:12px; color:var(--ww-muted,#6e6e73); }
 .war-dashboard-status > div { display:flex; align-items:center; flex-wrap:wrap; gap:6px 18px; padding:5px 0; }
 .war-dashboard-status strong { color:var(--ww-ink,#1d1d1f); font-size:12px; font-weight:550; }

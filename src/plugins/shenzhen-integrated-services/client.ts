@@ -228,7 +228,8 @@ export class ShenzhenIntegratedClient {
           if (signal?.aborted) throw cancelled();
           this.assertCurrent(revision);
           this.validated = undefined;
-          this.verifiedAccountScope = null;
+          // A transient read failure does not change the identity already verified for this token.
+          // Token replacement, explicit expiry and logout clear the scope in their own paths.
           if (timedOut || timeoutFailure(error)) {
             if (attempt < MAX_ATTEMPTS) continue;
             throw new AppError('REMOTE_TIMEOUT', '深圳一体化请求尝试5次仍超时，请稍后重试', { attempts: MAX_ATTEMPTS, retryable: false });

@@ -13,7 +13,7 @@ import { buildTrainingListParameters, enrichTrainingRecord, projectTrainingListR
 import { isExhaustedHrssTimeout } from './request-gate';
 import { hrssSubsidyBusinessId } from '../../core/hrss/subsidy-identity';
 import { markHandlingCache, readCachedHandling } from '../../core/query/handling-cache';
-import { hrssHandlingCacheFingerprint } from './handling-cache';
+import { hrssHandlingCacheFingerprint, hrssHandlingCacheKey } from './handling-cache';
 
 const PAGE_SIZE=200;
 const MAX_ROWS=200_000;
@@ -159,6 +159,8 @@ export async function queryHrssLedger(client:HrssQueryClient,definition:HrssMatt
   const sameProjection=(row:Record<string,unknown>,previous:Record<string,unknown>)=>Object.keys(row)
     .filter(key=>!['handlingRecordCount','handlingRecordStatus'].includes(key)).every(key=>row[key]===previous[key]);
   const saveRow=async(row:Record<string,unknown>,raw:Record<string,unknown>,source:HrssListSource,segment:Map<string,Record<string,unknown>>)=>{
+    const cacheKey=hrssHandlingCacheKey(definition,source,raw);
+    if(cacheKey)row={...row,handlingCacheKey:cacheKey};
     const sourceId=hrssSubsidyBusinessId(row.sourceBusinessId),canonical=sourceId?sourceCanonicalKeys.get(sourceId):undefined;
     if(canonical&&canonical!==row.recordKey)row={...row,recordKey:canonical};
     const key=String(row.recordKey),previous=result.get(key);

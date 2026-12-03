@@ -13,6 +13,7 @@ export interface WindowAutoReturnState {
   canEnable: boolean;
   taskCounts: { queued: number; running: number; paused: number; completed: number; failed: number; cancelled: number; total: number };
   processedRecords: number;
+  incompleteMatterCount?: number;
   currentMatterName?: string;
   lastMessage?: string;
 }

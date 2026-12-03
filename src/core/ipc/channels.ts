@@ -41,6 +41,7 @@ export const IPC_CHANNELS = {
   hrssDashboardOpen: 'hrss:dashboard:open',
   hrssDashboardClose: 'hrss:dashboard:close',
   windowWorkloadGet: 'window-workload:get',
+  windowWorkloadAccess: 'window-workload:access',
   windowAutoReturnState: 'window-auto-return:state',
   windowAutoReturnSave: 'window-auto-return:save',
   windowWorkloadOpen: 'window-workload:open',

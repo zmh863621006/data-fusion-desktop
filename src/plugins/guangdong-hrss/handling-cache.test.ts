@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HRSS_MATTER_BY_ID } from './catalog';
 import { queryHrssLedger } from './query';
-import { hrssHandlingCacheFingerprint } from './handling-cache';
-import { projectTrainingListRecord } from './training';
-import { HRSS_TRAINING_HANDLING_CONFIG } from './training';
+import { hrssHandlingCacheFingerprint, hrssHandlingCacheKey } from './handling-cache';
+import { projectTrainingListRecord, HRSS_TRAINING_HANDLING_CONFIG } from './training';
 import { AppError } from '../../core/errors/app-error';
+import { HandlingCacheStore } from '../../main/query-handling-cache';
+import { NodeSqliteDriver } from '../../core/storage/database';
+import { canonicalHrssSubsidyRows } from '../../core/hrss/subsidy-identity';
 
 const matter = HRSS_MATTER_BY_ID.get('enterprise-hiring-difficult-personnel-subsidy')!;
 const context = { page: 1, pageSize: 200, filters: { startDate: '2026-12-01', endDate: '2026-12-03' } };
@@ -28,7 +30,7 @@ describe('HRSS completed handling reuse', () => {
     const first = await queryHrssLedger(client(), matter, context), invalidate = vi.fn();
     const second = client([raw(change)]); second.requestHandlingRecords.mockRejectedValue(new Error('history unavailable'));
     const result = await queryHrssLedger(second, matter, { ...context, handlingCache: { load: async () => first.rows[0], invalidate } });
-    expect(invalidate).toHaveBeenCalledWith(first.rows[0].recordKey); expect(second.requestHandlingRecords).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenCalledWith(hrssHandlingCacheKey(matter, matter.sources[0], raw(change))); expect(second.requestHandlingRecords).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({ total: 0, skippedRecordCount: 1 });
   });
   it('refetches missing, incomplete, old-version and other-account cache entries', async () => {
@@ -86,5 +88,30 @@ describe('HRSS completed handling reuse', () => {
     const error = new AppError('REMOTE_REQUEST_FAILED', 'session switched', { reason: 'QUERY_HANDLING_CACHE_SESSION_CHANGED', retryable: false });
     await expect(queryHrssLedger(second, matter, { ...context, handlingCache: { load: async () => { throw error; } } })).rejects.toBe(error);
     expect(second.requestHandlingRecords).not.toHaveBeenCalled();
+  });
+  it('uses the stable source history key for cache read, invalidation and commit across A→B reopening→A closing again', async () => {
+    const db = new NodeSqliteDriver(':memory:');
+    try {
+      const store = new HandlingCacheStore(db); await store.initialize();
+      const cache = store.bind('guangdong-hrss', matter.id, () => 'a'.repeat(64))!;
+      const first = await queryHrssLedger(client([raw({ bce097: 'A' })]), matter, { ...context, handlingCache: cache });
+      await db.transaction(async () => { await cache.save(first.rows); });
+      const key = String(first.rows[0].handlingCacheKey);
+      expect(key).toMatch(/^[a-f0-9]{64}$/); expect(await cache.load(key)).toMatchObject({ handlingRecordStatus: 'collected' });
+      // A corrected application number must still find the same source case's complete history.
+      const corrected = client([raw({ bce097: 'B' })]);
+      const same = await queryHrssLedger(corrected, matter, { ...context, handlingCache: cache });
+      expect(same.rows[0].recordKey).not.toBe(first.rows[0].recordKey); expect(same.rows[0].handlingCacheKey).toBe(key);
+      expect(corrected.requestHandlingRecords).not.toHaveBeenCalled();
+      const reopened = client([raw({ bce097: 'B', bbe955: '03', bbe955Name: '待审核' })]);
+      reopened.requestHandlingRecords.mockRejectedValue(new Error('history unavailable'));
+      const open = await queryHrssLedger(reopened, matter, { ...context, handlingCache: cache });
+      expect(open).toMatchObject({ total: 0, skippedRecordCount: 1 }); expect(await cache.load(key)).toBeNull();
+      expect(canonicalHrssSubsidyRows(same.rows, first.rows.map(data => ({ data })))[0].recordKey).toBe(first.rows[0].recordKey);
+      const closedAgain = client([raw({ bce097: 'A' })]);
+      const final = await queryHrssLedger(closedAgain, matter, { ...context, handlingCache: cache });
+      expect(closedAgain.requestHandlingRecords).toHaveBeenCalledTimes(1); expect(final.rows[0].handlingCacheKey).toBe(key);
+      await db.transaction(async () => { await cache.save(final.rows); }); expect(await cache.load(key)).toMatchObject({ handlingRecordStatus: 'collected' });
+    } finally { await db.close(); }
   });
 });

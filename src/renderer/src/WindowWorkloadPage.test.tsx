@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { buildWindowWorkload, type WindowWorkloadInput } from '../../core/hrss/window-workload';
-import { WindowWorkloadPage, WindowWorkloadPeopleTable, WindowWorkloadPersonDetails, defaultWindowWorkloadFilters, isWindowWorkloadAccessError, windowWorkloadPeoplePage, type WindowWorkloadViewData } from './WindowWorkloadPage';
+import { WindowWorkloadPage, WindowWorkloadPeopleTable, WindowWorkloadPersonDetails, WindowWorkloadHistoryTable, defaultWindowWorkloadFilters, isWindowWorkloadAccessError, windowWorkloadPeoplePage, type WindowWorkloadViewData } from './WindowWorkloadPage';
 
 const now = Date.parse('2026-12-03T03:00:00Z');
 const filters = { startDate: '2026-12-01', endDate: '2026-12-03' };
@@ -80,6 +80,19 @@ describe('window personnel dashboard presentation', () => {
     expect(html).toContain('完整内容可从业务台账导出');
     expect(html).not.toContain('此处保留办件完整过程');
   });
+  it('does not build collapsed yearly case-history tables, while the opened table preserves every allowed record', () => {
+    const original = collected(), record = original.cases[0];
+    const history = Array.from({ length: 100 }, (_, index) => ({ ...record.history[0], sourceRecordId: `history-${index}`, opinion: `仅历史包含的意见-${index}` }));
+    const data = { ...original, events: [], cases: Array.from({ length: 100 }, (_, index) => ({ ...record, key: `case-${index}`, historyCount: 100, history })) };
+    const collapsed = renderToStaticMarkup(<WindowWorkloadPersonDetails data={data} />);
+    expect((collapsed.match(/<details>/g) ?? [])).toHaveLength(100);
+    expect(collapsed).not.toContain('仅历史包含的意见');
+    expect((collapsed.match(/<table>/g) ?? [])).toHaveLength(1); // Only the small, already capped personnel event preview.
+    const opened = renderToStaticMarkup(<WindowWorkloadHistoryTable record={data.cases[0]} />);
+    expect(opened).toContain('仅历史包含的意见-0'); expect(opened).toContain('仅历史包含的意见-99');
+    expect((opened.match(/<tr>/g) ?? [])).toHaveLength(101);
+    expect(data.cases[0].history).toHaveLength(100);
+  });
 
   it('recognizes authorization changes for clearing retained data without treating ordinary temporary errors as revocation', () => {
     for (const error of [{ code: 'LICENSE_EXPIRED' }, new Error('Error invoking method: LICENSE_MATTER_DENIED'),
@@ -87,6 +100,21 @@ describe('window personnel dashboard presentation', () => {
       expect(isWindowWorkloadAccessError(error)).toBe(true);
     }
     for (const error of [new Error('本地数据库暂时繁忙'), new Error('NETWORK_ERROR'), new Error('读取统计超时')]) expect(isWindowWorkloadAccessError(error)).toBe(false);
+  });
+  it('never renders cached personnel or event details when independent permission checks deny access', () => {
+    const data = collected();
+    const html = renderToStaticMarkup(<WindowWorkloadPage load={async () => data} initialData={data}
+      access={{ status: 'denied', allowExport: false }} onExport={async () => null} />);
+    expect(html).not.toContain('经办甲'); expect(html).not.toContain('审核乙'); expect(html).not.toContain('完整意见');
+    expect(html).not.toContain('DEMO-APPLICATION-001');
+    expect(html).toContain('<strong>—<small>件</small>');
+  });
+  it('retains confirmed local statistics with a visible permission-pending notice on transient errors', () => {
+    const data = collected();
+    const html = renderToStaticMarkup(<WindowWorkloadPage load={async () => data} initialData={data}
+      access={{ status: 'unconfirmed', scopeKey: 'confirmed-scope', allowExport: false }} onExport={async () => null} />);
+    expect(html).toContain('经办甲'); expect(html).toContain('权限暂待确认'); expect(html).toContain('暂不可导出');
+    expect(html).toMatch(/class="primary" disabled="" aria-busy="false"/);
   });
   it('paginates the personnel summary at 20 rows without slicing aggregate data', () => {
     const base = collected(), template = base.people[0];
