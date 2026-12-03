@@ -297,6 +297,44 @@ describe('HRSS complete-list transaction and aggregate boundary', () => {
     expect((await runtime.hrssDashboard()).totalRecords).toBe(1);
   });
 
+  it('preserves source identities beyond 500 rows, old versions and task snapshots during a numbered-case update', async () => {
+    const streetId = 'street-startup-employment-subsidy';
+    const plugin = runtime.plugins.get(systemId)!;
+    runtime.plugins.unregister(systemId);
+    runtime.plugins.register({ ...plugin, matters: [{ ...createGuangdongHrssPlugin().matters.find(m => m.id === streetId)!, query }] });
+    const grant = (await runtime.currentGrant())!;
+    vi.mocked(runtime.currentGrant).mockResolvedValue({ ...grant, allowedMatters: { [systemId]: [streetId] } });
+    await repository.transaction(async () => {
+      for (let i = 0; i < 501; i++) {
+        const data = { recordKey: `legacy-${i}`, sourceBusinessId: `SOURCE-${i}`, applyBh: i === 500 ? '' : `APPLICATION-${i}` };
+        await repository.upsert({ systemId, matterId: streetId, recordKey: buildRecordKey(data, ['recordKey']), data, firstSeenAt: 7, updatedAt: 7 });
+      }
+    });
+    const old = { recordKey: 'legacy-500', sourceBusinessId: 'SOURCE-500', applyBh: '' };
+    const oldKey = buildRecordKey(old, ['recordKey']);
+    await repository.appendVersion({ systemId, matterId: streetId, recordKey: oldKey, version: 7, capturedAt: 7, data: old });
+    await store.save({ id: 'historical-street-task', type: 'data-return', name: '旧任务', systemId, matterId: streetId,
+      status: 'completed', progress: { current: 1 }, createdAt: 7, finishedAt: 8 });
+    await store.replaceTaskOutput('historical-street-task', systemId, streetId, [{ recordKey: oldKey, data: old }]);
+    const run = () => runtime.tasks.run('街道办编号兼容', context => runtime.runOneClickReturn(systemId, streetId, context),
+      { type: 'data-return', systemId, matterId: streetId });
+    rows = [{ recordKey: 'assigned-application-hash', sourceBusinessId: 'SOURCE-500', applyBh: 'APPLICATION-500' }];
+    const first = await run(); expect(first.status).toBe('completed'); expect(first.result).toMatchObject({ total: 1, inserted: 0, updated: 1 });
+    expect((await store.listRecords({ systemId, matterId: streetId })).total).toBe(501);
+    expect((await repository.find(systemId, streetId, oldKey))!.firstSeenAt).toBe(7);
+    expect((await repository.listVersions(systemId, streetId, oldKey)).some(version => version.data.applyBh === '')).toBe(true);
+    expect((await store.listTaskOutput('historical-street-task')).rows[0].data.applyBh).toBe('');
+    expect((await store.listTaskOutput(first.id)).rows[0].recordKey).toBe(oldKey);
+    rows = [{ ...rows[0], recordKey: 'changed-application-hash', applyBh: 'CORRECTED-500' }];
+    const replace = store.replaceTaskOutput.bind(store);
+    vi.spyOn(store, 'replaceTaskOutput').mockImplementationOnce(async (...args) => { await replace(...args); throw Error('保存失败'); });
+    expect((await run()).status).toBe('failed');
+    expect((await repository.find(systemId, streetId, oldKey))!.data.applyBh).toBe('APPLICATION-500');
+    const last = await run(); expect(last.result).toMatchObject({ inserted: 0, updated: 1 });
+    expect((await store.listRecords({ systemId, matterId: streetId })).total).toBe(501);
+    expect((await repository.find(systemId, streetId, oldKey))!.data.applyBh).toBe('CORRECTED-500');
+  });
+
   it('enforces scope in unfiltered local reads and rejects mutations and renderer-supplied synchronization', async () => {
     await execute();
     await repository.upsert({ systemId, matterId: 'not-authorized', recordKey: 'denied', data: { name: '不应返回' }, firstSeenAt: 1, updatedAt: 1 });

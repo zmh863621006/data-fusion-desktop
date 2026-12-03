@@ -11,6 +11,7 @@ import { hrssStreetSubsidyBusType, isHrssEmploymentHandlingMatter } from '../../
 import { enrichHrssEmploymentRecord, type HrssEmploymentHandlingClient } from './employment-handling';
 import { buildTrainingListParameters, enrichTrainingRecord, projectTrainingListRecord } from './training';
 import { isExhaustedHrssTimeout } from './request-gate';
+import { hrssSubsidyBusinessId } from '../../core/hrss/subsidy-identity';
 
 const PAGE_SIZE=200;
 const MAX_ROWS=200_000;
@@ -37,8 +38,10 @@ export function projectHrssListRecord(definition:HrssMatterDefinition,source:Hrs
     result.unitName=stripMarkup(raw.ACTION).replace(/[\r\n\t]+/g,' ').trim();
   }
   const identity=source.identity.find(keys=>keys.every(key=>text(result[key])!=='' && !/[*＊]/.test(text(result[key]))));
-  if(!identity) throw completeness('列表记录缺少可稳定识别的业务编号');
-  result.recordKey=createHash('sha256').update(JSON.stringify([source.id,...identity.map(key=>[key,text(result[key])])])).digest('hex');
+  const sourceBusinessId=hrssStreetSubsidyBusType(definition.id)?hrssSubsidyBusinessId(raw.bzd417):undefined;
+  if(!identity&&!sourceBusinessId) throw completeness('列表记录缺少可稳定识别的业务编号');
+  if(sourceBusinessId) result.sourceBusinessId=sourceBusinessId;
+  result.recordKey=createHash('sha256').update(JSON.stringify([source.id,...(identity?identity.map(key=>[key,text(result[key])]):[['sourceBusinessId',sourceBusinessId]])])).digest('hex');
   result.listSource=source.id==='review'?'审核列表':source.id==='registration'?'查询列表':source.id==='training-progress'?'办理进度列表':source.id==='training-completed'?'已办业务列表':'业务列表';
   return result;
 }

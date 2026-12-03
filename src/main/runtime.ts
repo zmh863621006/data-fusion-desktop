@@ -19,6 +19,8 @@ import { createFoodDrugPlugin } from '../plugins/guangdong-food-drug';
 import { FOOD_DRUG_SYSTEM_ID, FOOD_DRUG_SYSTEM_NAME, FOOD_DRUG_VERSION } from '../plugins/guangdong-food-drug/catalog';
 import { buildHrssDashboard } from '../core/hrss/dashboard';
 import { isHrssHumanResourcesMatter } from '../core/hrss/matter-scopes';
+import { hrssStreetSubsidyBusType } from '../core/hrss/handling-records';
+import { canonicalHrssSubsidyRows } from '../core/hrss/subsidy-identity';
 import { WindowWorkloadService, windowWorkloadPermissionKey } from './window-workload-service';
 import { createWindowWorkloadWorkbook } from '../core/export/window-workload-workbook';
 import { NodeSqliteDriver } from '../core/storage/database';
@@ -857,18 +859,21 @@ export class AppRuntime {
         const skippedRequests = Number.isSafeInteger(result.skippedRequestCount) && result.skippedRequestCount! > 0
           ? result.skippedRequestCount! : 0;
         const outcome = skippedRequests ? { skippedRequests } : {};
-        const summary = await this.syncEngine.preview(systemId, matterId, matter.uniqueKey, result.rows);
-        context.report({ current: 0, total: summary.total, ...outcome,
-          message: skippedRequests ? '部分请求超时已跳过，正在保存已获取的数据' : '全部列表获取完成，正在保存成功批次' });
         await this.requireLicense(systemId, matterId);
-        await this.platformStore.transaction(async () => {
+        const summary = await this.platformStore.transaction(async () => {
           if (context.signal.aborted) throw new Error('任务已取消');
           await checkpoint?.assertCurrent();
+          const rows = hrssStreetSubsidyBusType(matterId)
+            ? canonicalHrssSubsidyRows(result.rows, await this.platformStore!.recordsForExport({ systemId, matterId })) : result.rows;
+          const summary = await this.syncEngine!.preview(systemId, matterId, matter.uniqueKey, rows);
+          context.report({ current: 0, total: summary.total, ...outcome,
+            message: skippedRequests ? '部分请求超时已跳过，正在保存已获取的数据' : '全部列表获取完成，正在保存成功批次' });
           await this.syncEngine!.commit(systemId, matterId, summary);
           await this.platformStore!.replaceTaskOutput(context.taskId, systemId, matterId,
             summary.changes.map(change => ({ recordKey: change.key, data: change.current })));
           await this.captureReturn(context.taskId, systemId, matterId, summary.changes.map(change => ({ recordKey: change.key, data: change.current })));
           if (context.signal.aborted) throw new Error('任务已取消');
+          return summary;
         });
         void this.returnUploads?.flush();
         await checkpoint?.clear();

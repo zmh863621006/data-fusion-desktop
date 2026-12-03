@@ -90,6 +90,23 @@ describe('街道办列表筛选与办理记录回流',()=>{
   const active=(id:string)=>({...raw(id),bbe955:'03',bbe955Name:'待审核',bzd417:`FLOW-${id}`,adminToken:'discard'});
   const handling=(id:string,date='2026-11-20')=>({bcea9j:id,bzd408Name:'受理',bae045Name:'提交',bee071:'同意',bcbpjb:date,bae046Name:'经办甲',bab019Name:'街道办',adminToken:'discard'});
 
+  it('retains a case without an application number using its real source business id',async()=>{
+    const street=definition('street-startup-employment-subsidy'),source=street.sources[0];
+    const numbered={...active('APPLICATION-1'),bzd417:'SOURCE-1'};
+    const before=projectHrssListRecord(street,source,numbered);
+    const human=projectHrssListRecord(definition('startup-employment-subsidy'),source,numbered);
+    expect(before.recordKey).toBe(human.recordKey);
+    expect(human).not.toHaveProperty('sourceBusinessId');
+    const missing={...numbered,bce097:''};
+    const result=await queryHrssLedger({request:vi.fn(async()=>({total:1,rows:[missing]})),
+      requestHandlingRecords:vi.fn(async()=>({total:0,rows:[]}))},street,selected,now);
+    expect(result.rows[0]).toMatchObject({applyBh:'',sourceBusinessId:'SOURCE-1',handlingRecordStatus:'collected'});
+    expect(result.rows[0].recordKey).toBe(projectHrssListRecord(street,source,missing).recordKey);
+    expect(result.rows[0].recordKey).not.toBe(before.recordKey);
+    expect(()=>projectHrssListRecord(street,source,{...missing,bzd417:'*masked*'})).toThrow('稳定识别');
+    expect(()=>projectHrssListRecord(definition('startup-employment-subsidy'),source,missing)).toThrow('稳定识别');
+  });
+
   it('uses application dates for the cases and retains every handling entry even outside that interval',async()=>{
     const request=vi.fn(async()=>({total:2,rows:[pending('P'),active('A')]}));
     const requestHandlingRecords=vi.fn(async()=>({total:2,rows:[handling('LOG-1','2026-10-31'),handling('LOG-2','2026-11-20')]}));
