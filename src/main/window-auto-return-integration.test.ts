@@ -15,6 +15,7 @@ const turn=()=>new Promise<void>(resolve=>setImmediate(resolve));
 async function until(check:()=>boolean){for(let i=0;i<300;i++){if(check())return;await turn();}throw Error('Integration fixture did not settle');}
 describe('annual login collection with real serialized child tasks',()=>{
   let db:NodeSqliteDriver,store:SqlitePlatformStore,tasks:TaskEngine,auto:WindowAutoReturnService,release:()=>void,loggedIn:boolean,scope:string|null;
+  let batches:ReturnBatchService;
   const execute=vi.fn();
   beforeEach(async()=>{
     vi.clearAllMocks();loggedIn=true;scope='a'.repeat(64);
@@ -27,7 +28,7 @@ describe('annual login collection with real serialized child tasks',()=>{
       matters:ids.map(id=>({id,name:id,executionMode:'one-click-return',uniqueKey:['recordKey'],querySchema:[{key:'startDate',label:'开始日期',type:'date',required:true},{key:'endDate',label:'截止日期',type:'date',required:true}],
         createDefaultContext:()=>({page:1,pageSize:200,filters:{startDate:'2026-12-01',endDate:'2026-12-03'}}),query:async()=>({rows:[],total:0,page:1,pageSize:200})}))};
     const authorize=async(id:string,matter?:string)=>{assertSystemLicensed(grant,id,matter);return grant;};
-    const batches=new ReturnBatchService({plugin:()=>plugin,requireLicense:authorize,tasks:()=>tasks,
+    batches=new ReturnBatchService({plugin:()=>plugin,requireLicense:authorize,tasks:()=>tasks,
       storedTasks:(id,batch)=>store.returnBatchTasks(id,batch),execute});
     auto=new WindowAutoReturnService({database:db,plugin:()=>plugin,authorize,tasks:()=>tasks,batches:()=>batches,
       storedTasks:(id,batch)=>store.returnBatchTasks(id,batch),operation:work=>work()});await auto.initialize();
@@ -58,5 +59,17 @@ describe('annual login collection with real serialized child tasks',()=>{
     await auto.save(systemId,true);await auto.tick();await until(()=>execute.mock.calls.length===1);
     await auto.save(systemId,false);release();await until(()=>tasks.list().every(task=>['completed','cancelled'].includes(task.status)));
     expect(execute).toHaveBeenCalledTimes(1);expect(tasks.list().map(task=>task.status).sort()).toEqual(['cancelled','completed']);
+  });
+  it('records the daily reservation before source work and still permits explicit manual supplements',async()=>{
+    execute.mockImplementation(async()=>{
+      expect(await db.get('SELECT COUNT(*) n FROM window_auto_return_days')).toEqual({n:1});
+      return{total:1};
+    });
+    await auto.save(systemId,true);await auto.tick();
+    await until(()=>tasks.list().length===2&&tasks.list().every(task=>['completed','failed'].includes(task.status)));
+    expect(tasks.list().every(task=>task.status==='completed')).toBe(true);
+    auto.onSessionState(systemId,'expired');auto.onSessionState(systemId,'authenticated');await auto.tick();expect(execute).toHaveBeenCalledTimes(2);
+    await batches.submit(systemId,{matterIds:[ids[0]],startDate:'2026-01-01',endDate:'2026-12-03'});
+    await until(()=>execute.mock.calls.length===3);expect(tasks.list()).toHaveLength(3);
   });
 });

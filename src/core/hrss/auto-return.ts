@@ -14,6 +14,8 @@ export interface WindowAutoReturnState {
   taskCounts: { queued: number; running: number; paused: number; completed: number; failed: number; cancelled: number; total: number };
   processedRecords: number;
   incompleteMatterCount?: number;
+  /** A registered automatic batch has already consumed this system's Shanghai calendar day. */
+  todayAlreadyStarted?: boolean;
   currentMatterName?: string;
   lastMessage?: string;
 }

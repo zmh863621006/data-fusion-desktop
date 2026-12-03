@@ -92,11 +92,12 @@ export function WindowAutoReturnControl({ state, reading = false, saving = false
 }) {
   const enabled = state?.enabled === true;
   return <section className="window-auto-return" aria-label="本系统自动回流设置" aria-busy={reading || saving}>
-    <div className="war-heading"><div className="war-copy"><h2>登录后自动回流本年数据</h2><p>仅回流已授权、可查询的窗口业务，从本年 1 月 1 日至今天在后台依次执行。已打开的窗口人员看板会同步刷新。</p></div>
+    <div className="war-heading"><div className="war-copy"><h2>登录后自动回流本年数据</h2><p>仅回流已授权、可查询的窗口业务，从本年 1 月 1 日至今天在后台依次执行。每个系统每天最多自动发起一次，已打开的窗口人员看板会同步刷新。</p></div>
       <button type="button" role="switch" aria-checked={enabled} aria-label="登录后自动回流本年数据" disabled={reading || saving || !state || !state.canEnable && !enabled} onClick={onToggle} className="war-switch"><span /></button></div>
     <div className="war-meta" role="status"><span className={`war-status ${state?.running ? 'running' : ''}`}><i />{reading ? '正在读取设置…' : saving ? '正在保存…' : state ? windowAutoReturnStatusText(state) : '暂未读取设置'}</span>
       {state && <span>{count(state.eligibleMatterCount)} 项可自动回流{state.unavailableMatterCount > 0 ? `，${count(state.unavailableMatterCount)} 项暂不可查询，已跳过` : ''}</span>}
       {state?.running && <span>已处理 {count(state.processedRecords)} 条</span>}
+      {enabled && state?.todayAlreadyStarted && !state.running && <span>今天已发起自动回流，再次登录或重启不会重复创建任务；需要补充可手动回流。</span>}
       {state && <WindowAutoReturnOutcome state={state} />}
       {state && !state.canEnable && !enabled && <span>当前没有可自动回流的窗口业务或相关权限</span>}
       {state?.running && !enabled && <span>后续登录不再自动创建任务，已创建任务可在回流任务中查看</span>}

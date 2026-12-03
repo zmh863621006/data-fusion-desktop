@@ -15,6 +15,11 @@ describe('system-scoped annual window auto-return controls', () => {
     for (const value of ['本系统自动回流设置', '登录后自动回流本年数据', 'aria-checked="false"', '本年 1 月 1 日至今天',
       '已授权、可查询的窗口业务', '在后台依次执行', '自动回流已关闭', '2 项暂不可查询，已跳过']) expect(html).toContain(value);
     expect(html).not.toContain('自动打开'); expect(html).not.toContain('打开已授权');
+    expect(html).toContain('每个系统每天最多自动发起一次');
+  });
+  it('explains the persisted daily limit and keeps manual supplements available', () => {
+    const html=renderToStaticMarkup(<WindowAutoReturnControl state={state({enabled:true,status:'completed',todayAlreadyStarted:true})} onToggle={()=>{}} />);
+    expect(html).toContain('今天已发起自动回流');expect(html).toContain('再次登录或重启不会重复创建任务');expect(html).toContain('手动回流');
   });
   it('locks an unavailable switch but permits disabling an enabled configuration', () => {
     const unavailable = renderToStaticMarkup(<WindowAutoReturnControl state={state({ canEnable: false })} onToggle={() => {}} />);

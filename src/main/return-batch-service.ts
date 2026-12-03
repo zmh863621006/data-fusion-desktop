@@ -59,7 +59,7 @@ export class ReturnBatchService {
     try {return await operation();} finally {release();}
   }
 
-  async submit(systemInput:unknown,input:unknown,resumeTasks?:ReadonlyMap<string,string>,automatic=false,automaticGuard?:(phase?:'enqueue'|'execute')=>Promise<void>):Promise<ReturnBatchCreated> {
+  async submit(systemInput:unknown,input:unknown,resumeTasks?:ReadonlyMap<string,string>,automatic=false,automaticGuard?:(phase?:'enqueue'|'execute',batchId?:string)=>Promise<void>):Promise<ReturnBatchCreated> {
     const systemId=parseIdentifier(systemInput,'系统标识'),selection=parseReturnBatchInput(input);
     return this.serialized(async()=>{
       const plugin=this.dependencies.plugin(systemId);
@@ -101,7 +101,7 @@ export class ReturnBatchService {
           try {
             const grant = await this.dependencies.requireLicense(systemId,plan.matterId);
             if (automatic) assertFeatureLicensed(grant, 'auto-sync');
-            if (automatic) await automaticGuard?.('execute');
+            if (automatic) await automaticGuard?.('execute',batchId);
             context.signal.throwIfAborted();
             return await this.dependencies.execute(systemId,plan.matterId,context,structuredClone(plan.query));
           }
