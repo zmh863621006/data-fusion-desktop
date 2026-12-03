@@ -48,7 +48,7 @@ function grant(envelope) {
   return JSON.parse(Buffer.from(envelope.payload, 'base64url'));
 }
 
-test('catalog exposes separate eighteen-item human-resources and twenty-two-item street groups', async t => {
+test('catalog exposes eighteen-item groups and excludes unemployment and tracking from street offices', async t => {
   const f = await fixture(t);
   assert.equal((await f.api('/api/admin/bootstrap', undefined, false)).status, 401);
   const bootstrap = (await f.api('/api/admin/bootstrap')).body;
@@ -62,7 +62,7 @@ test('catalog exposes separate eighteen-item human-resources and twenty-two-item
     ['rental-registration', '房屋租赁登记', '街道办'], ['rental-sublease', '房屋租赁转租', '街道办'],
   ]);
   const matters = bootstrap.matters.filter(matter => matter.system_id === SYSTEM && matter.enabled);
-  assert.equal(matters.length, 40);
+  assert.equal(matters.length, 36);
   assert.deepEqual([...new Set(matters.map(matter => matter.department_id))], ['human-resources','subdistrict-office']);
   assert.equal(matters.filter(matter => matter.department_name === '人资').length, 18);
   assert.deepEqual(matters.map(matter => ({ id: matter.id, name: matter.name, departmentId: matter.department_id,
@@ -70,11 +70,11 @@ test('catalog exposes separate eighteen-item human-resources and twenty-two-item
   [...catalog].sort((a, b) => a.departmentOrder - b.departmentOrder || a.matterOrder - b.matterOrder || a.name.localeCompare(b.name))
     .map(({ id, name, departmentId, departmentName, departmentOrder, matterOrder }) => ({ id, name, departmentId, departmentName, departmentOrder, matterOrder })));
   const street=matters.filter(matter => matter.department_name === '街道办');
-  assert.equal(street.length,22);
+  assert.equal(street.length,18);
   assert.deepEqual(street.slice(0,4).map(matter => matter.name), [
     '企业招用困难人员补贴', '企业招用困难人员岗位补贴', '创业培训', '吸纳退役军人就业补贴',
   ]);
-  assert.deepEqual(street.slice(4).map(matter=>[matter.id,matter.name]),matters.filter(matter=>matter.department_name==='人资').map(matter=>['street-'+matter.id,matter.name]));
+  assert.deepEqual(street.slice(4).map(matter=>[matter.id,matter.name]),matters.filter(matter=>matter.department_name==='人资'&&matter.id!=='unemployment'&&!matter.id.endsWith('-tracking-service')).map(matter=>['street-'+matter.id,matter.name]));
   assert.deepEqual(addedSystems.map(system => system.matters.length), [1, 10]);
   for (const system of addedSystems) {
     const actual = bootstrap.systems.find(item => item.id === system.id);
@@ -122,10 +122,10 @@ test('HRSS grants carry only selected list ledgers and never permit enterprise e
 
 test('human-resources and street copies of the same business require independent explicit permissions', async t => {
   const f = await fixture(t);
-  const human = await f.issue({ allowedMatters: { [SYSTEM]: ['unemployment'] } });
-  const street = await f.issue({ allowedMatters: { [SYSTEM]: ['street-unemployment'] } });
+  const human = await f.issue({ allowedMatters: { [SYSTEM]: ['employment-difficulty-recognition'] } });
+  const street = await f.issue({ allowedMatters: { [SYSTEM]: ['street-employment-difficulty-recognition'] } });
   assert.equal(human.status,201);assert.equal(street.status,201);
-  for (const [issued,deviceId,expected] of [[human,'3'.repeat(64),['unemployment']],[street,'4'.repeat(64),['street-unemployment']]]) {
+  for (const [issued,deviceId,expected] of [[human,'3'.repeat(64),['employment-difficulty-recognition']],[street,'4'.repeat(64),['street-employment-difficulty-recognition']]]) {
     const activated = await f.api('/api/activate',{key:issued.body.activationCode,deviceId},false);
     assert.equal(activated.status,200);
     assert.deepEqual(grant(activated.body).allowedMatters[SYSTEM],expected);
@@ -229,7 +229,7 @@ test('expanding an existing twenty-two-item catalog does not grant its new stree
     assert.deepEqual(scope('legacy-unscoped'),humanIds);
     assert.deepEqual(scope('explicit-old-all'),originalIds);
     assert.equal(scope('explicit-old-all').some(id=>id.startsWith('street-')),false);
-    assert.equal(db.prepare('SELECT count(*) n FROM system_matters WHERE system_id=?').get(SYSTEM).n,40);
+    assert.equal(db.prepare('SELECT count(*) n FROM system_matters WHERE system_id=?').get(SYSTEM).n,36);
   } finally {
     db?.close();const absolute=resolve(directory);
     if(dirname(absolute)!==resolve(tmpdir())||!absolute.startsWith(join(tmpdir(),'fusion-hrss-catalog-')))throw new Error('Unexpected HRSS test directory');

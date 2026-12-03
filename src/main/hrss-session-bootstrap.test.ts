@@ -83,12 +83,28 @@ it('initializes existing authorized source entries serially without displaying o
   await vi.waitFor(() => expect(mocks.windows).toHaveLength(4));
   expect(ready.size).toBe(3);
   expect(mocks.windows.every(window => window.destroyed)).toBe(true);
-  expect(mocks.windows.map(window => window.url)).toEqual([home, mocks.entries[1], mocks.entries[3], mocks.entries[4]]);
+  expect(mocks.windows.map(window => window.url)).toEqual([home, mocks.entries[1], mocks.entries[4], mocks.entries[3]]);
   for (const window of mocks.windows) expect(window.options).toMatchObject({ show: false, webPreferences: {
     partition: 'persist:guangdong-hrss', sandbox: true, contextIsolation: true, nodeIntegration: false,
   } });
   bootstrap.onNavigate(home);
   expect(mocks.windows).toHaveLength(4);
+});
+
+it('prepares common credentials before waiting on inaccessible independent modules, with one bounded fallback', async () => {
+  vi.useFakeTimers();vi.spyOn(console,'warn').mockImplementation(()=>{});
+  mocks.entries=['https://hrss.gdgov.cn/ZXZJ/','https://hrss.gdgov.cn/WGBT/',
+    'https://hrss.gdgov.cn/employment/main/','https://hrss.gdgov.cn/subsidize/main/','https://hrss.gdgov.cn/employment/business-tracking/'];
+  const ready=new Set<HrssSessionKind>();
+  mocks.onLoad=url=>{if(url.includes('/subsidize/'))ready.add('access');if(url.includes('/ZXZJ/'))ready.add('training');};
+  const bootstrap=new HrssSessionBootstrap({hasCredential:kind=>ready.has(kind),acceptCookie:vi.fn()});
+  bootstrap.onNavigate(home);await vi.advanceTimersByTimeAsync(15_500);
+  expect(ready.has('access')).toBe(true);
+  expect(mocks.windows.map(window=>window.url).slice(0,4)).toEqual([home,mocks.entries[2],mocks.entries[3],mocks.entries[0]]);
+  await vi.advanceTimersByTimeAsync(16_000);
+  expect(mocks.windows).toHaveLength(5);
+  expect(mocks.windows.every(window=>window.destroyed)).toBe(true);
+  await bootstrap.cancel();
 });
 
 it('cancels pending initialization on sign-out and ignores its late result; a fresh login can try again', async () => {

@@ -4,16 +4,24 @@ import { createServer } from 'node:https';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { X509Certificate } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { installLegacyGlobals } from '../src/compat/win7/globals';
+import { installLegacySessionFetch } from '../src/compat/win7/session-fetch';
 import { HrssSessionBootstrap, type HrssSessionKind } from '../src/main/hrss-session-bootstrap';
 import { prepareHrssBrowserSession } from '../src/main/hrss-browser-session';
 import { observeBrowserAuthMany } from '../src/main/browser-auth';
 import { HRSS_HOME_URL, HRSS_ORIGIN, HRSS_PARTITION } from '../src/plugins/guangdong-hrss/catalog';
+import { HrssClient, HRSS_PORTAL_SESSION_PATH } from '../src/plugins/guangdong-hrss/client';
 
 assert(process.env.DATA_FUSION_UI_TEST_PROFILE, 'Use an isolated profile');
 app.setPath('userData', process.env.DATA_FUSION_UI_TEST_PROFILE!);
 app.commandLine.appendSwitch('host-resolver-rules', 'MAP hrss.gdgov.cn 127.0.0.1');
 app.on('window-all-closed', () => {});
+if(Number(process.versions.electron.split('.')[0])<28){
+  installLegacyGlobals(createRequire(join(process.resourcesPath,'hrss-fixture.cjs'))(join(process.resourcesPath,'legacy-runtime/node_modules/undici')));
+}
 void app.whenReady().then(async () => {
+  installLegacySessionFetch();
   await prepareHrssBrowserSession();
   const browser = session.fromPartition(HRSS_PARTITION);
   const ready = new Set<HrssSessionKind>();
@@ -32,6 +40,11 @@ void app.whenReady().then(async () => {
     const path = new URL(request.url!, HRSS_ORIGIN).pathname; paths.push(path);
     if (request.headers.host !== 'hrss.gdgov.cn') externalRequests++;
     if (path === '/logout-beacon') logoutRequests++;
+    if (path === HRSS_PORTAL_SESSION_PATH) {
+      assert.equal(request.method,'POST');assert.equal(request.headers['access-token'],undefined);
+      assert.match(request.headers.cookie??'',/PORTAL_SESSION=synthetic/);
+      response.setHeader('Content-Type','application/json');response.end(JSON.stringify({serviceSuccess:true,data:{curUserAccount:{loginId:'synthetic-login',userId:'synthetic-user'}}}));return;
+    }
     if (path.startsWith('/employment/main/rest/') || path === '/WGBT/session-check') {
       if (path.startsWith('/employment/')) assert.equal(request.headers['access-token'], 'synthetic-access-token');
       response.setHeader('Content-Type', 'application/json'); response.end('{"success":true}'); return;
@@ -60,6 +73,12 @@ void app.whenReady().then(async () => {
   const visible = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
   await visible.loadURL('data:text/html,<title>Visible source preserved</title>');
   const before = visible.webContents.getURL();
+  await browser.cookies.set({url:HRSS_ORIGIN,name:'PORTAL_SESSION',value:'synthetic',secure:true,httpOnly:true,path:'/'});
+  const portalClient=new HrssClient({minimumIntervalMs:0});
+  await portalClient.validateSession(AbortSignal.timeout(5000));
+  assert.equal(portalClient.hasSession(),true,'Portal verification must not depend on opening a subsystem');
+  assert.equal(portalClient.hasAccessToken(),false);
+  assert.equal(portalClient.exportSession(),null,'Portal verification must not invent a business credential');
   const bootstrap = new HrssSessionBootstrap({ hasCredential: kind => ready.has(kind), acceptCookie: (kind, cookie) => {
     assert(cookie.includes('synthetic')); ready.add(kind);
   } });
@@ -78,6 +97,6 @@ void app.whenReady().then(async () => {
   for (const socket of sockets) socket.destroy();
   await new Promise<void>(resolve => server.close(() => resolve()));
   console.log(JSON.stringify({ passed: true, electron: process.versions.electron, initializedKinds: 3,
-    visiblePagePreserved: true, hiddenPagesReleased: true, logoutRequests, externalRequests, syntheticOnly: true }));
+    visiblePagePreserved: true, hiddenPagesReleased: true, portalVerifiedWithoutBusinessToken:true, logoutRequests, externalRequests, syntheticOnly: true }));
   app.exit(0);
 }).catch(error => { console.error(error.name + ': ' + error.message); app.exit(1); });

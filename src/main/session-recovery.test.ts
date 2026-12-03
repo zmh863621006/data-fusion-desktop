@@ -41,10 +41,10 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 describe('HRSS portal and independent subsystem session recovery', () => {
   const hrssKey = 'browser-session.v1.guangdong-hrss';
   const hrssCookie = { ...cookie, domain: 'hrss.gdgov.cn', path: '/' };
-  const validReply = () => new Response(JSON.stringify({ appcode: '200', success: true, data: { total: 0 } }));
+  const validReply = () => new Response(JSON.stringify({serviceSuccess:true,data:{curUserAccount:{loginId:'fixture-login',userId:'fixture-user'}}}));
 
   it.each([null, { rawCookie: 'WGBT_SESSION=fixture-secret', observedAt: 100 }])(
-    'preserves portal cookies and independent login data before employment credentials are available: %j', async (savedApi) => {
+    'verifies portal cookies before employment credentials are available and preserves independent data: %j', async (savedApi) => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const fetcher = vi.fn(async () => validReply());
       const plugin = createGuangdongHrssPlugin({ fetcher });
@@ -52,14 +52,12 @@ describe('HRSS portal and independent subsystem session recovery', () => {
       const service = new SessionRecoveryService(store, () => target);
       await service.register(plugin);
       if (savedApi) plugin.sessionRecovery!.restore(savedApi);
-      expect(await plugin.getSessionState()).toMatchObject({ status: 'unverified' });
-      expect(fetcher).not.toHaveBeenCalled();
+      expect(await plugin.getSessionState()).toMatchObject({ status: 'authenticated' });
+      expect(fetcher).toHaveBeenCalledOnce();
       expect(store.delete).not.toHaveBeenCalled();
       expect(JSON.parse(store.values.get(hrssKey)!)).toMatchObject({ api: savedApi, cookies: [hrssCookie] });
-      expect(service.canRestore(plugin.id)).toBe(false);
-      expect(warn).toHaveBeenCalledWith('原系统登录验证未通过', expect.objectContaining({
-        systemId: plugin.id, errorCode: 'SYSTEM_LOGIN_REQUIRED', reason: 'HRSS_EMPLOYMENT_NOT_READY',
-      }));
+      expect(service.canRestore(plugin.id)).toBe(true);
+      expect(warn).not.toHaveBeenCalled();
       await service.flush();
       const reopened = createGuangdongHrssPlugin({ fetcher }), restoredBrowser = browser();
       await new SessionRecoveryService(store, () => restoredBrowser).register(reopened);
@@ -79,7 +77,7 @@ describe('HRSS portal and independent subsystem session recovery', () => {
     expect(await plugin.getSessionState()).toMatchObject({ status: 'unverified' });
     expect(JSON.parse(store.values.get(hrssKey)!).api.accessToken).toBe('fixture-secret');
     expect(store.delete).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledWith('原系统登录验证未通过', expect.objectContaining({ reason: 'HRSS_UNEXPECTED_HTML' }));
+    expect(warn).toHaveBeenCalledWith('原系统登录验证未通过', expect.objectContaining({ reason: 'HRSS_PORTAL_SESSION_UNVERIFIED' }));
     expect(JSON.stringify(warn.mock.calls)).not.toContain('fixture-secret');
     expect(await plugin.getSessionState({ force: true })).toMatchObject({ status: 'authenticated' });
   });
@@ -113,7 +111,7 @@ describe('HRSS portal and independent subsystem session recovery', () => {
     expect(await plugin.getSessionState()).toMatchObject({ status: 'expired' });
     expect(store.values.has(hrssKey)).toBe(false);
     expect(warn).toHaveBeenCalledWith('原系统登录验证未通过', expect.objectContaining({
-      errorCode: 'SESSION_EXPIRED', reason: 'HRSS_AUTH_HTTP', httpStatus: 401, credentialKind: 'access',
+      errorCode: 'SESSION_EXPIRED', reason: 'HRSS_PORTAL_SESSION_EXPIRED', httpStatus: 401,
     }));
     expect(JSON.stringify(warn.mock.calls)).not.toContain('fixture-secret');
   });

@@ -20,13 +20,14 @@ export function createGuangdongHrssPlugin(options:HrssClientOptions={}):Business
     hasCredential:kind=>kind==='access'?client.hasAccessToken():kind==='wgbt'?client.hasCookie():client.hasTrainingCookie(),
     acceptCookie:(kind,value)=>kind==='wgbt'?client.acceptBrowserCookie(value):client.acceptTrainingCookie(value),
   });
+  let portalSeen=false;
   const state=async():Promise<SessionState>=>{
-    if(!client.hasSession())return {systemId:HRSS_SYSTEM_ID,status:'logged-out'};
+    if(!client.hasSession()&&!portalSeen)return {systemId:HRSS_SYSTEM_ID,status:'logged-out'};
     try{return {systemId:HRSS_SYSTEM_ID,status:'authenticated',...await client.validateSession(AbortSignal.timeout(10_000))};}
     catch(error){return {systemId:HRSS_SYSTEM_ID,status:error instanceof AppError&&error.code==='SESSION_EXPIRED'?'expired':'unverified'};}
   };
   const auth:AuthAdapter={
-    getState:state,login:state,logout:async()=>{await bootstrap.cancel();await client.clearBrowserSession();},
+    getState:state,login:state,logout:async()=>{portalSeen=false;await bootstrap.cancel();await client.clearBrowserSession();},
     async getSessionForRequest(){if(!client.hasSession()) throw new AppError('SYSTEM_LOGIN_REQUIRED','请先在原站完成人社登录并打开对应业务',{reason:'HRSS_EMPLOYMENT_NOT_READY',retryable:false});return {expiresAt:client.sessionExpiresAt(),metadata:{partition:HRSS_PARTITION}};},
   };
   let initialized=false;
@@ -35,8 +36,8 @@ export function createGuangdongHrssPlugin(options:HrssClientOptions={}):Business
     description:'人资列表台账与街道办办件、办理记录。',workspaceMode:'list-ledger',loginMode:'embedded',auth,
     loginPage:{url:HRSS_LOGIN_URL,partition:HRSS_PARTITION,allowedOrigin:HRSS_ORIGIN,
       // Only a successful navigation to the configured SSO login page confirms sign-out.
-      onLoginPageChange:visible=>{if(visible)bootstrap.cancel();client.setLoginVisible(visible);},
-      onNavigate:url=>bootstrap.onNavigate(url),cancelBackgroundWork:()=>bootstrap.cancel(),
+      onLoginPageChange:visible=>{if(visible){portalSeen=false;void bootstrap.cancel();}client.setLoginVisible(visible);},
+      onNavigate:url=>{try{const page=new URL(url);if(page.origin===HRSS_ORIGIN&&page.pathname==='/portal/template/system.html')portalSeen=true;}catch{/* Ignore malformed navigation. */}bootstrap.onNavigate(url);},cancelBackgroundWork:()=>bootstrap.cancel(),
     },
     sessionRecovery:{snapshot:()=>client.exportSession(),restore:value=>client.restoreSession(value),validate:signal=>client.validateSession(signal),homeUrl:()=>HRSS_HOME_URL},
     matters:[...HRSS_MATTER_DEFINITIONS.map<BusinessMatter>(definition=>({

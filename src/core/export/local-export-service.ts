@@ -100,7 +100,7 @@ export class LocalExportService {
         const handlingCases = records.filter(record => hasHandlingRecords(record.systemId, record.matterId));
         if (handlingCases.length) {
           const history = workbook.addWorksheet('办理记录');
-          const historyColumns = handlingColumns(systemId, true);
+          const historyColumns = handlingColumns(systemId, true,handlingCases.flatMap(record=>readHandlingRecords(record.data.handlingRecords,systemId)));
           history.columns = [
             ...(shenzhen ? [
               { header: '办件编号', key: 'caseNumber', width: 26 }, { header: '申办流水号', key: 'applicationNumber', width: 26 },
@@ -136,8 +136,8 @@ export class LocalExportService {
       } else if (format === 'csv') {
         const lines = [columns.map(column => csvCell(column.label)).join(','), ...values.map(row => columns.map(column => csvCell(row[column.key])).join(','))];
         await writeFile(path, `\uFEFF${lines.join('\r\n')}`, { encoding: 'utf8', flag: 'wx' });
-      } else await writeFile(path, JSON.stringify(shenzhen
-        ? values.map((row, index) => ({ ...row, handlingRecords: readHandlingRecords(records[index].data.handlingRecords, systemId) })) : values, null, 2), { encoding: 'utf8', flag: 'wx' });
+      } else await writeFile(path, JSON.stringify(values.map((row,index)=>hasHandlingRecords(systemId,records[index].matterId)
+        ? {...row,handlingRecords:readHandlingRecords(records[index].data.handlingRecords,systemId)}:row), null, 2), { encoding: 'utf8', flag: 'wx' });
       return { path, rowCount: records.length, createdAt: Date.now(), warningCount: 0, missingRequiredCount: 0,
         ...(completenessWarning ? { completenessWarning } : {}) };
     }

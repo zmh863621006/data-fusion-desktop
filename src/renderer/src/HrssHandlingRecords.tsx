@@ -6,7 +6,7 @@ import { Modal } from './Modal';
 export function HrssHandlingRecords({ systemId = 'guangdong-hrss', data, onClose }: { systemId?: string; data: Record<string, unknown>; onClose: () => void }) {
   const isShenzhen = systemId === 'shenzhen-integrated-services';
   const records = readHandlingRecords(data.handlingRecords, systemId);
-  const columns = handlingColumns(systemId);
+  const columns = handlingColumns(systemId,false,records);
   const maskOperator = (name: string) => name ? name.slice(0, 1) + '*'.repeat(Math.min(4, Math.max(1, name.length - 1))) : '—';
   const text = (value: unknown) => typeof value === 'boolean' ? value ? '是' : '否' : typeof value === 'string' || typeof value === 'number' ? String(value) || '—' : '—';
   const failed = data.handlingRecordStatus === 'failed';

@@ -14,7 +14,7 @@ const row = (index: number): StoredRecord => ({ systemId, matterId: street, reco
     { operator: '窗口人员甲', organization: '测试街道', handledAt: '2026-12-02 09:00:00', action: '受理', step: '受理' },
   ] } });
 function dependencies(records: StoredRecord[] = []): WindowWorkloadDependencies {
-  return { grant: vi.fn(async () => grant()), matters: vi.fn(id => id === systemId ? [matter('unemployment'), matter(street), matter('street-unemployment')] : []),
+  return { grant: vi.fn(async () => grant()), matters: vi.fn(id => id === systemId ? [matter('unemployment'), matter(street), matter('street-poverty-alleviation-personnel')] : []),
     read: vi.fn(async () => ({ records, coverage: [{ systemId, matterId: street, hasData: true, lastSuccessAt: Date.now() }] })) };
 }
 

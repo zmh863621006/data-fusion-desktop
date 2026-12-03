@@ -53,6 +53,8 @@ export interface WindowWorkloadHistory {
   result: string;
   rawResult: string;
   opinion: string;
+  verificationResult?: string;
+  verificationNote?: string;
   stageType: string;
   withdrawn: boolean;
 }
@@ -215,6 +217,7 @@ function projectedHistory(data: Record<string, unknown>): WindowWorkloadHistory[
     handledAt: text(item.handledAt), operatedAt: text(item.operatedAt), reviewedAt: text(item.reviewedAt),
     receivedAt: text(item.receivedAt), completedAt: text(item.completedAt), publicityStartedAt: text(item.publicityStartedAt),
     step: text(item.step), action: text(item.action), result: text(item.result), rawResult: text(item.rawResult), opinion: text(item.opinion), stageType: text(item.stageType), withdrawn: item.withdrawn === true,
+    verificationResult:text(item.verificationResult),verificationNote:text(item.verificationNote),
   }));
 }
 

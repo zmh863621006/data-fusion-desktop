@@ -38,7 +38,7 @@ describe('requested dates and effective HRSS query scope', () => {
   });
   it('records selected street dates without borrowing verified dates from the human-resources list',()=>{
     const filters={startDate:'2026-12-01',endDate:'2026-12-03'};
-    for(const id of ['street-unemployment','street-job-seeking-startup-subsidy','street-poverty-alleviation-personnel']) {
+    for(const id of ['street-youth-internship-agreement','street-poverty-alleviation-personnel']) {
       expect(hrssDateBasis(id)).toBeUndefined();
       expect(hrssDateFilter(id).mode).toBe('pending');
       const details=hrssReturnDateDetails(id,filters);
@@ -46,6 +46,16 @@ describe('requested dates and effective HRSS query scope', () => {
       expect(hrssTaskDateLabel(details)).toBe('所选 2026-12-01 至 2026-12-03（办理记录查询尚待核对）');
     }
     expect(hrssDateBasis('unemployment')?.label).toBe('登记日期');
+  });
+  it.each(['self-employment-identity','job-seeking-startup-subsidy','graduate-flexible-employment-subsidy',
+    'difficult-flexible-employment-subsidy','one-time-startup-subsidy','startup-rent-subsidy',
+    'startup-employment-subsidy','employment-internship-subsidy','greater-bay-youth-living-subsidy'])
+  ('uses the verified street %s application dates and keeps its human list mode unchanged',baseId=>{
+    const id='street-'+baseId,filters={startDate:'2026-12-01',endDate:'2026-12-03'};
+    expect(hrssDateBasis(id)).toEqual({field:'adc705',label:'申请日期'});
+    expect(hrssDateFilter(id)).toEqual({mode:'applied',message:'按所选申请日期查询原系统列表。保留待受理办件；其他办件继续提取全部办理记录。'});
+    expect(hrssReturnDateDetails(id,filters)).toMatchObject({...filters,dateFilterStatus:'applied',dateBasis:'adc705'});
+    expect(hrssDateFilter(baseId)).toEqual({mode:'applied',message:'按所选申请日期查询原系统列表。'});
   });
   it.each([
     { startDate: '2026-02-30', endDate: '2026-03-01' }, { startDate: '2026-11-05', endDate: '2026-11-01' },

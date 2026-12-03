@@ -25,6 +25,7 @@ export async function createWindowWorkloadWorkbook(data: WindowWorkloadData): Pr
     ['operator', '办理人员'], ['organization', '办理机构'], ['handledAt', '原记录办理时间'], ['operatedAt', '操作时间'],
     ['reviewer', '审批人员'], ['reviewedAt', '审批时间'], ['receivedAt', '环节接收时间'], ['completedAt', '环节完成时间'],
     ['step', '办理环节'], ['action', '办理操作'], ['result', '办理结果'], ['rawResult', '原始办理结果'], ['opinion', '办理意见'],
+    ['verificationResult','系统核验结果'],['verificationNote','系统核验说明'],
     ['publicityStartedAt', '公示开始时间'], ['stageType', '环节类型代码'], ['withdrawn', '是否撤回'], ['sourceRecordId', '原始记录编号']],
   data.cases.flatMap(item => item.history.map(entry => ({ ...entry, systemName: item.systemName, matterName: item.matterName, caseNumber: item.caseNumber }))));
   history.getCell('A1').note = `统计期间：${data.filters.startDate}至${data.filters.endDate}。本表保留相关办件的完整原始过程，包含统计期外、申请或自动节点；人员汇总只计算筛选期间内可归属的人工操作。`;

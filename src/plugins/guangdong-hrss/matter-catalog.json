@@ -21,7 +21,6 @@
   {"id":"enterprise-hiring-difficult-personnel-post-subsidy","name":"企业招用困难人员岗位补贴","departmentId":"subdistrict-office","departmentName":"街道办","departmentOrder":2,"matterOrder":2},
   {"id":"startup-training","name":"创业培训","departmentId":"subdistrict-office","departmentName":"街道办","departmentOrder":2,"matterOrder":3},
   {"id":"retired-military-employment-subsidy","name":"吸纳退役军人就业补贴","departmentId":"subdistrict-office","departmentName":"街道办","departmentOrder":2,"matterOrder":4},
-  {"id":"street-unemployment","name":"失业信息","departmentId":"subdistrict-office","departmentName":"街道办","departmentOrder":2,"matterOrder":5},
   {"id":"street-employment-difficulty-recognition","name":"就业困难人员认定","departmentId":"subdistrict-office","departmentName":"街道办","departmentOrder":2,"matterOrder":6},
   {"id":"street-self-employment-identity","name":"自主创业人员身份核实","departmentId":"subdistrict-office","departmentName":"街道办","departmentOrder":2,"matterOrder":7},
   {"id":"street-poverty-alleviation-personnel","name":"脱贫人员","departmentId":"subdistrict-office","departmentName":"街道办","departmentOrder":2,"matterOrder":8},
@@ -35,8 +34,5 @@
   {"id":"street-employment-internship-subsidy","name":"就业见习补贴","departmentId":"subdistrict-office","departmentName":"街道办","departmentOrder":2,"matterOrder":16},
   {"id":"street-greater-bay-youth-living-subsidy","name":"大湾区青年就业计划生活补助","departmentId":"subdistrict-office","departmentName":"街道办","departmentOrder":2,"matterOrder":17},
   {"id":"street-youth-internship-agreement","name":"青年见习协议备案","departmentId":"subdistrict-office","departmentName":"街道办","departmentOrder":2,"matterOrder":18},
-  {"id":"street-youth-internship-unit","name":"青年见习单位申报","departmentId":"subdistrict-office","departmentName":"街道办","departmentOrder":2,"matterOrder":19},
-  {"id":"street-graduate-tracking-service","name":"高校毕业生实名登记跟踪服务","departmentId":"subdistrict-office","departmentName":"街道办","departmentOrder":2,"matterOrder":20},
-  {"id":"street-difficult-tracking-service","name":"就业困难人员跟踪服务","departmentId":"subdistrict-office","departmentName":"街道办","departmentOrder":2,"matterOrder":21},
-  {"id":"street-unemployment-tracking-service","name":"失业人员跟踪服务","departmentId":"subdistrict-office","departmentName":"街道办","departmentOrder":2,"matterOrder":22}
+  {"id":"street-youth-internship-unit","name":"青年见习单位申报","departmentId":"subdistrict-office","departmentName":"街道办","departmentOrder":2,"matterOrder":19}
 ]

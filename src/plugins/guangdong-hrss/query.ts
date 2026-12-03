@@ -6,7 +6,9 @@ import type { HrssListSource, HrssMatterDefinition } from './catalog';
 import { WGBT_LIST_CONDITION } from './wgbt-condition';
 import { hrssDefaultDateFilters, validateHrssDateFilters } from '../../core/hrss/date-filters';
 import { hrssListDateParameters } from './date-fields';
-import { enrichHrssStreetRecord, HRSS_STREET_PROFILES, type HrssStreetHandlingClient } from './street';
+import { enrichHrssStreetRecord, type HrssStreetHandlingClient } from './street';
+import { hrssStreetSubsidyBusType, isHrssEmploymentHandlingMatter } from '../../core/hrss/handling-records';
+import { enrichHrssEmploymentRecord, type HrssEmploymentHandlingClient } from './employment-handling';
 import { buildTrainingListParameters, enrichTrainingRecord, projectTrainingListRecord } from './training';
 import { isExhaustedHrssTimeout } from './request-gate';
 
@@ -51,10 +53,12 @@ export function buildHrssListParameters(source:HrssListSource,page:number,now:nu
   return {...source.params,...overrides,current:page,size:PAGE_SIZE};
 }
 
-type HrssQueryClient=Pick<HrssClient,'request'> & Partial<HrssStreetHandlingClient> & Partial<Pick<HrssClient,'prepareTrainingSession'|'requestTrainingList'>>;
+type HrssQueryClient=Pick<HrssClient,'request'> & Partial<HrssStreetHandlingClient> & Partial<HrssEmploymentHandlingClient> & Partial<Pick<HrssClient,'prepareTrainingSession'|'requestTrainingList'>>;
 export async function queryHrssLedger(client:HrssQueryClient,definition:HrssMatterDefinition,context:QueryContext,now=Date.now()):Promise<QueryPage> {
   checkCancelled(context.signal);
-  const unsupportedHandling=definition.collectionMode==='handling' && definition.id!=='startup-training' && !Object.hasOwn(HRSS_STREET_PROFILES,definition.id);
+  const busType=hrssStreetSubsidyBusType(definition.id);
+  const isEmployment=isHrssEmploymentHandlingMatter(definition.id);
+  const unsupportedHandling=definition.collectionMode==='handling' && definition.id!=='startup-training' && !busType&&!isEmployment;
   if(definition.queryAvailable===false || unsupportedHandling) throw invalid('请先登录原系统核对该事项的办理记录查询；当前未发起回流');
   if(context.page!==1) throw invalid('人社台账一次完整回流，请从第一页开始');
   validateHrssDateFilters(context.filters);
@@ -64,8 +68,8 @@ export async function queryHrssLedger(client:HrssQueryClient,definition:HrssMatt
   if(isTraining && (!client.prepareTrainingSession || !client.requestTrainingList)) throw invalid('创业培训独立会话查询尚未初始化');
   const trainingClient={requestTrainingList:(params:Record<string,unknown>,signal?:AbortSignal)=>client.requestTrainingList!(params,signal)};
   const result=new Map<string,Record<string,unknown>>();
-  const isStreet=Object.hasOwn(HRSS_STREET_PROFILES,definition.id);
-  const hasHandling=isStreet||isTraining;
+  const isStreet=Boolean(busType);
+  const hasHandling=isStreet||isTraining||isEmployment;
   let fetched=0,requests=0,duplicates=0,skipped=0,timeoutSkipped=0;
   const notify=(message:string,total?:number)=>context.onProgress?.({current:fetched,total,message});
   const skipTimeout=(error:unknown,label:string)=>{
@@ -153,10 +157,14 @@ export async function queryHrssLedger(client:HrssQueryClient,definition:HrssMatt
           try {
             handling=isTraining && trainingSession
               ? await enrichTrainingRecord(trainingClient,source,response.rows[index],trainingSession,context.signal)
+              : isEmployment ? await enrichHrssEmploymentRecord({requestEmploymentHandlingRecords:(params,signal)=>{
+                if(!client.requestEmploymentHandlingRecords)throw invalid('街道办认定审核记录查询尚未初始化');
+                return client.requestEmploymentHandlingRecords(params,signal);
+              }},response.rows[index],context.signal)
               : await enrichHrssStreetRecord({requestHandlingRecords:(params,signal)=>{
               if(!client.requestHandlingRecords) throw invalid('街道办办理记录查询尚未初始化');
               return client.requestHandlingRecords(params,signal);
-            }},response.rows[index],context.signal);
+            }},response.rows[index],busType!,context.signal);
           } catch(error) {
             // A missing history skips that case; it must not overwrite a saved complete history
             // with a fabricated empty log, or prevent later cases from being processed.

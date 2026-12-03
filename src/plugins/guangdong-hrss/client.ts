@@ -5,11 +5,14 @@ import { HrssRequestGate, isHrssRequestTimeout } from './request-gate';
 import { businessRequestUserAgent } from '../../core/network/user-agent';
 import { HRSS_MATTER_DEFINITIONS, HRSS_ORIGIN, HRSS_PARTITION, type HrssListSource } from './catalog';
 import { HRSS_HANDLING_RECORD_PATH } from './street';
+import { HRSS_EMPLOYMENT_HANDLING_PATH } from './employment-handling';
 
 export type HrssFetch = (url: string, init: RequestInit) => Promise<Response>;
 export interface HrssCredential { accessToken?: string; rawCookie?: string; trainingCookie?: string; observedAt?: number; /** Legacy snapshot metadata; never treated as a known server TTL. */ expiresAt?: number }
 export interface HrssTrainingSession { organizationId: string; whereKey: string; csrfToken: string }
 const TRAINING_PAGE='/ZXZJ/jycyzjgl/web/cypxbt/cxjd/cxjd.do';
+/** Original portal Base.submit read-only identity check, independent of business tokens. */
+export const HRSS_PORTAL_SESSION_PATH='/portal/indexRestService/getCurUserAccount';
 export interface HrssClientOptions { fetcher?: HrssFetch; now?: () => number; minimumIntervalMs?: number; readTrainingCookie?:()=>Promise<string|undefined> }
 export interface HrssListPage { rows: Record<string, unknown>[]; total: number }
 const validCredential = (value: unknown): value is string => typeof value==='string' && value.trim().length>0 && value.length<=65_536 && !/[\r\n]/.test(value);
@@ -54,12 +57,14 @@ export class HrssClient {
   private trainingSession?: HrssTrainingSession;
   private trainingSessionGeneration?:number;
   private loginVisible=false;
+  private portalVerified=false;
+  private sessionGeneration=0;
   private readonly generations:Record<CredentialKind,number>={access:0,wgbt:0,training:0};
   private readonly now: () => number;
   private readonly fetcher: HrssFetch;
   private readonly gate: HrssRequestGate;
   private readonly readTrainingCookie?:()=>Promise<string|undefined>;
-  private readonly allowed = new Map([...HRSS_MATTER_DEFINITIONS.flatMap(m=>m.sources.flatMap(s=>[[s.path,s.method],...(s.countPath?[[s.countPath,'GET']]:[])] as [string,string][])),[HRSS_HANDLING_RECORD_PATH,'POST'] as [string,string]]);
+  private readonly allowed = new Map([...HRSS_MATTER_DEFINITIONS.flatMap(m=>m.sources.flatMap(s=>[[s.path,s.method],...(s.countPath?[[s.countPath,'GET']]:[])] as [string,string][])),[HRSS_HANDLING_RECORD_PATH,'POST'] as [string,string],[HRSS_EMPLOYMENT_HANDLING_PATH,'POST'] as [string,string]]);
   constructor(options: HrssClientOptions={}) {
     this.now=options.now??Date.now;
     this.readTrainingCookie=options.readTrainingCookie??(options.fetcher?undefined:async()=>{
@@ -91,7 +96,7 @@ export class HrssClient {
   clearTrainingCookie():void {this.generations.training++;delete this.credential.trainingCookie;this.trainingSession=undefined;this.trainingSessionGeneration=undefined;}
   clearAccessToken(): void { this.generations.access++;delete this.credential.accessToken; }
   clearCookie(): void { this.generations.wgbt++;delete this.credential.rawCookie; }
-  clearSession(): void {this.generations.access++;this.generations.wgbt++;this.generations.training++;this.credential={}; this.trainingSession=undefined;this.trainingSessionGeneration=undefined;}
+  clearSession(): void {this.sessionGeneration++;this.portalVerified=false;this.generations.access++;this.generations.wgbt++;this.generations.training++;this.credential={}; this.trainingSession=undefined;this.trainingSessionGeneration=undefined;}
   private credentialValue(kind:CredentialKind):string|undefined {return kind==='access'?this.credential.accessToken:kind==='wgbt'?this.credential.rawCookie:this.credential.trainingCookie;}
   private captureCredential(kind:CredentialKind):CredentialSnapshot {
     const value=this.credentialValue(kind);if(!value||this.loginVisible)throw notReady(kind);
@@ -110,10 +115,10 @@ export class HrssClient {
   hasAccessToken(): boolean { return !!this.credential.accessToken; }
   hasCookie(): boolean { return !!this.credential.rawCookie; }
   hasTrainingCookie():boolean {return !!this.credential.trainingCookie;}
-  hasSession(): boolean { return this.hasAccessToken()||this.hasCookie()||!!this.credential.trainingCookie; }
+  hasSession(): boolean { return this.portalVerified||this.hasAccessToken()||this.hasCookie()||!!this.credential.trainingCookie; }
   // Original backend cached credentials for eight hours; that is not evidence of the server's token TTL.
   sessionExpiresAt(): undefined { return undefined; }
-  exportSession(): Record<string,unknown>|null { return this.hasSession()?{...this.credential}:null; }
+  exportSession(): Record<string,unknown>|null { return this.hasAccessToken()||this.hasCookie()||this.hasTrainingCookie()?{...this.credential}:null; }
   restoreSession(value: Record<string,unknown>): void {
     const restored: HrssCredential={};
     if(validCredential(value.accessToken)) restored.accessToken=value.accessToken.trim();
@@ -126,6 +131,9 @@ export class HrssClient {
   }
   async requestHandlingRecords(params:Record<string,unknown>,signal?:AbortSignal):Promise<HrssListPage> {
     return this.request({id:'street-handling',path:HRSS_HANDLING_RECORD_PATH,method:'POST',identity:[]},params,signal);
+  }
+  async requestEmploymentHandlingRecords(params:Record<string,unknown>,signal?:AbortSignal):Promise<HrssListPage> {
+    return this.request({id:'street-recognition-history',path:HRSS_EMPLOYMENT_HANDLING_PATH,method:'POST',identity:[]},params,signal);
   }
   async prepareTrainingSession(signal?:AbortSignal):Promise<HrssTrainingSession> {
     if(signal?.aborted)throw new AppError('TASK_CANCELLED','回流任务已取消');
@@ -230,11 +238,37 @@ export class HrssClient {
     },signal);
   }
   async validateSession(signal:AbortSignal):Promise<{displayName:string}> {
-    if(!this.hasAccessToken()) throw notReady('access');
-    const source=HRSS_MATTER_DEFINITIONS.find(m=>m.id==='unemployment')!.sources[0];
-    const today=new Date(this.now()+8*60*60_000).toISOString().slice(0,10);
-    // Read-only legacy count checks this session without reading people or dashboard statistics.
-    await this.request(source,{bce089Start:today,bce089End:today,aac004:'1',bae085:'01',bae001:'163374',bbd068:'01'},signal,true);
-    return {displayName:'广东人社门户会话'};
+    if(this.loginVisible)throw notReady('access');
+    const generation=this.sessionGeneration;
+    const credentialGenerations={...this.generations};
+    const current=()=>{if(this.loginVisible||generation!==this.sessionGeneration)throw changed();};
+    return this.gate.execute(HRSS_PORTAL_SESSION_PATH,async gateSignal=>{
+      current();
+      const response=await this.fetcher(HRSS_ORIGIN+HRSS_PORTAL_SESSION_PATH,{
+        method:'POST',headers:{Accept:'application/json','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},
+        body:'',redirect:'error',signal:gateSignal,
+      });
+      current();checkHttpTimeout(response);
+      const expired=():never=>{
+        // Background SSO can establish a new business login while this portal check is in flight.
+        if((Object.keys(credentialGenerations) as CredentialKind[]).some(kind=>credentialGenerations[kind]!==this.generations[kind]))throw changed();
+        this.clearSession();throw new AppError('SESSION_EXPIRED','人社门户会话已失效，请在原站重新登录',{reason:'HRSS_PORTAL_SESSION_EXPIRED',...(response.status===401||response.status===403?{httpStatus:response.status}:{}),retryable:false});
+      };
+      if(response.status===401||response.status===403)expired();
+      if(!response.ok)throw failure(`人社门户登录校验失败（HTTP ${response.status}）`,'HRSS_PORTAL_SESSION_UNVERIFIED');
+      let body:unknown;
+      try{body=await response.json();}catch(error){current();if(gateSignal.aborted||isHrssRequestTimeout(error))throw error;throw failure('人社门户未返回有效的登录信息','HRSS_PORTAL_SESSION_UNVERIFIED');}
+      current();
+      if(gateSignal.aborted)throw new AppError('TASK_CANCELLED','登录检测已取消');
+      if(object(body)&&(body.code===401||body.code==='401'||body.code===403||body.code==='403'))expired();
+      const user=object(body)&&object(body.data)?body.data.curUserAccount:undefined;
+      // HTML, a successful HTTP status, cookies, and a loaded portal shell are not login proof.
+      if(!object(body)||body.serviceSuccess!==true||!object(user)||!validCredential(user.loginId)||!validCredential(user.userId)||user.userName==='未登录'){
+        this.portalVerified=false;
+        throw failure('人社门户登录信息尚未确认，请稍后重新检测','HRSS_PORTAL_SESSION_UNVERIFIED');
+      }
+      this.portalVerified=true;
+      return {displayName:'广东人社门户会话'};
+    },signal);
   }
 }

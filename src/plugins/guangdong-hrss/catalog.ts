@@ -2,13 +2,14 @@ import catalog from './matter-catalog.json';
 import { HRSS_HANDLING_COLUMNS, HRSS_STREET_PROFILES } from './street';
 import { HRSS_TRAINING_PROFILE } from './training-catalog';
 import { getHrssCollectionMode, hrssBaseMatterId, HRSS_SYSTEM_ID, type HrssCollectionMode } from '../../core/hrss/matter-scopes';
+import { hrssStreetSubsidyBusType, isHrssEmploymentHandlingMatter } from '../../core/hrss/handling-records';
 
 export { HRSS_SYSTEM_ID };
 export const HRSS_ORIGIN = 'https://hrss.gdgov.cn';
 export const HRSS_PARTITION = 'persist:guangdong-hrss';
 /** Source portal login entry confirmed by the user. */
 export const HRSS_LOGIN_URL = `${HRSS_ORIGIN}/sso/login.html`;
-/** Restore the full authenticated portal; list APIs are only used for session validation. */
+/** Restore the full authenticated portal; its identity endpoint validates the portal session. */
 export const HRSS_HOME_URL = `${HRSS_ORIGIN}/portal/template/system.html`;
 
 export interface HrssColumn { key: string; label: string; sources: string[]; sensitive?: boolean }
@@ -66,8 +67,9 @@ export const HRSS_MATTER_DEFINITIONS: HrssMatterDefinition[] = catalog
   .map(meta=>{const baseMatterId=hrssBaseMatterId(meta.id),collectionMode=getHrssCollectionMode(meta.id)!;
     const profile=profiles[baseMatterId]??HRSS_STREET_PROFILES[baseMatterId]??(baseMatterId==='startup-training'?HRSS_TRAINING_PROFILE:undefined);
     if(!profile)throw new Error(`缺少人社事项配置：${meta.id}`);
-    const unverifiedHandling=baseMatterId!==meta.id;
+    const streetClone=baseMatterId!==meta.id;
+    const unverifiedHandling=streetClone&&!hrssStreetSubsidyBusType(meta.id)&&!isHrssEmploymentHandlingMatter(meta.id);
     return {...meta,...profile,baseMatterId,collectionMode,
       ...(unverifiedHandling?{queryAvailable:false as const,sources:[]}:{}),
-      columns:[f('listSource','列表来源'),...profile.columns,...(unverifiedHandling?HRSS_HANDLING_COLUMNS:[])]};});
+      columns:[f('listSource','列表来源'),...profile.columns,...(streetClone?HRSS_HANDLING_COLUMNS:[])]};});
 export const HRSS_MATTER_BY_ID = new Map(HRSS_MATTER_DEFINITIONS.map(definition=>[definition.id,definition]));

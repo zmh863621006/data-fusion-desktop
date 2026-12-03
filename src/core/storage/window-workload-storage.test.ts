@@ -31,7 +31,7 @@ it('reads shared Shenzhen storage once while retaining separately authorized men
 });
 it('distinguishes a successfully empty batch from an unsampled matter without inserting records', async () => {
   await store.save({ id: 'empty-batch', systemId, matterId: street, type: 'data-return', name: 'test', status: 'completed', progress: { current: 0 }, createdAt: 1, finishedAt: 2 });
-  const data = await store.windowWorkloadSnapshot([street, 'street-unemployment'].map(matterId => ({ systemId, matterId, recordMatterId: matterId })));
+  const data = await store.windowWorkloadSnapshot([street, 'street-poverty-alleviation-personnel'].map(matterId => ({ systemId, matterId, recordMatterId: matterId })));
   expect(data.records).toEqual([]);
   expect(data.coverage.map(item => item.hasData)).toEqual([true, false]);
   expect(await database.get<{ count: number }>('SELECT count(*) count FROM local_records')).toEqual({ count: 0 });

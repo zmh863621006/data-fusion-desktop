@@ -218,14 +218,20 @@ export class HrssSessionBootstrap {
       for (const value of values) {
         if (typeof value === 'string') {
           const kind = isHomeEntry(value) ? entryKind(value) : undefined;
-          if (kind && !entries.some(entry => entry.kind === kind)) entries.push({ kind, url: value });
+          if (kind && entries.filter(entry => entry.kind === kind).length < (kind === 'access' ? 2 : 1)) entries.push({ kind, url: value });
         } else if (value && typeof value === 'object' && ['access', 'wgbt', 'training'].includes(value.kind)
-          && typeof value.menuId === 'string' && value.menuId.length <= 256 && !entries.some(entry => entry.kind === value.kind)) {
+          && typeof value.menuId === 'string' && value.menuId.length <= 256
+          && !entries.some(entry => entry.kind === value.kind && entry.menuId === value.menuId)
+          && entries.filter(entry => entry.kind === value.kind).length < (value.kind === 'access' ? 2 : 1)) {
           entries.push({ kind: value.kind, menuId: value.menuId });
         }
       }
     } finally { await this.destroy(portal); }
-    for (const entry of entries.slice(0, 3)) {
+    // Common Access-Token must not wait behind an unauthorized independent WGBT module.
+    // A second real query entry is a bounded fallback when the first common module is unavailable.
+    const priority:Record<HrssSessionKind,number>={access:0,training:1,wgbt:2};
+    entries.sort((a,b)=>priority[a.kind]-priority[b.kind]);
+    for (const entry of entries.slice(0, 4)) {
       if (this.generation !== generation) return;
       if (this.options.hasCredential(entry.kind)) continue;
       const source = this.create();

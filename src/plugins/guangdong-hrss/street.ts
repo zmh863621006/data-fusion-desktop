@@ -1,5 +1,6 @@
 import { AppError } from '../../core/errors/app-error';
 import type { HrssColumn, HrssMatterDefinition } from './catalog';
+import type { HrssStreetSubsidyBusType } from '../../core/hrss/handling-records';
 
 /** Verified against the source BBE955 dictionary, not inferred from the print button. */
 const STATUS_NAMES: Readonly<Record<string, string>> = {
@@ -69,8 +70,9 @@ export function isHrssStreetPendingAcceptance(raw: Record<string, unknown>): boo
 }
 
 /** Source SpHandlingRecord uses bzd417/aaa025, not the list's batch id bke910. */
-export async function enrichHrssStreetRecord(client: HrssStreetHandlingClient, raw: Record<string, unknown>, signal?: AbortSignal): Promise<HrssStreetHandlingResult> {
+export async function enrichHrssStreetRecord(client: HrssStreetHandlingClient, raw: Record<string, unknown>, busType: HrssStreetSubsidyBusType, signal?: AbortSignal): Promise<HrssStreetHandlingResult> {
   cancelled(signal);
+  if (busType !== '01' && busType !== '02') throw failed('街道办事项缺少已核验的办理记录类型');
   if (isHrssStreetPendingAcceptance(raw)) return { handlingRecordCount: 0, handlingRecordStatus: 'skipped-pending', handlingRecords: [] };
   const businessId = scalar(raw.bzd417);
   if (!businessId || businessId.length > 256 || /[\s*•●\u0000-\u001f]/.test(businessId)) throw failed('街道办列表缺少可用的办理记录关联编号');
@@ -79,7 +81,7 @@ export async function enrichHrssStreetRecord(client: HrssStreetHandlingClient, r
   const pageSize = 200, maxRecords = 10_000;
   for (let current = 1; current <= maxRecords / pageSize; current++) {
     cancelled(signal);
-    const response = await client.requestHandlingRecords({ current, size: pageSize, bzd417: businessId, aaa025: '02' }, signal);
+    const response = await client.requestHandlingRecords({ current, size: pageSize, bzd417: businessId, aaa025: busType }, signal);
     cancelled(signal);
     if (!Number.isSafeInteger(response.total) || response.total < 0 || response.total > maxRecords || !Array.isArray(response.rows)) throw failed('办理记录总数无效或超出保护限制');
     expected ??= response.total;

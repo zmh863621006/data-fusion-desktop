@@ -7,7 +7,7 @@ import { hasHrssHandlingRecords, readHrssHandlingRecords } from '../../core/hrss
 it('renders every saved handling record with separate step/action and original operator names', () => {
   const markup = renderToStaticMarkup(<HrssHandlingRecords data={{ applyBh: 'TEST-001', unitName: '测试单位', applyDate: '2026-10-01',
     handlingRecordStatus: 'collected', handlingRecords: [
-      { operator: '测试甲', organization: '受理部门', handledAt: '2026-10-01 09:00', step: '受理', action: '通过', result: '', opinion: '核验通过', accessToken: 'SECRET' },
+      { operator: '测试甲', organization: '受理部门', handledAt: '2026-10-01 09:00', step: '受理', action: '通过', result: '', opinion: '核验通过', verificationResult:'系统核验通过',verificationNote:'原始核验说明', accessToken: 'SECRET' },
       { operator: '测试乙', organization: '审核部门', handledAt: '2026-11-20 10:00', step: '审核', action: '办结', result: '通过', opinion: '后续记录' },
     ] }} onClose={() => {}} />);
   expect(markup).toContain('role="dialog"'); expect(markup).toContain('aria-modal="true"');
@@ -15,6 +15,7 @@ it('renders every saved handling record with separate step/action and original o
   expect(markup).toContain('办理环节'); expect(markup).toContain('办理操作');
   expect(markup).toContain('测试甲'); expect(markup).toContain('测试乙'); expect(markup).not.toContain('测**');
   expect(markup).toContain('按原系统返回值展示');
+  expect(markup).toContain('系统核验结果');expect(markup).toContain('系统核验通过');expect(markup).toContain('原始核验说明');
   expect(markup).not.toContain('SECRET'); expect(markup).not.toContain('[object Object]');
 });
 
@@ -28,7 +29,8 @@ it('distinguishes pending cases, empty remote history and old unsampled records'
 
 it('restricts workflow history to street-office matters and rejects nested display values', () => {
   expect(hasHrssHandlingRecords('guangdong-hrss', 'startup-training')).toBe(true);
-  expect(hasHrssHandlingRecords('guangdong-hrss', 'street-unemployment')).toBe(true);
+  expect(hasHrssHandlingRecords('guangdong-hrss', 'street-employment-difficulty-recognition')).toBe(true);
+  expect(hasHrssHandlingRecords('guangdong-hrss', 'street-unemployment')).toBe(false);
   expect(hasHrssHandlingRecords('guangdong-hrss', 'unemployment')).toBe(false);
   expect(hasHrssHandlingRecords('another-system', 'startup-training')).toBe(false);
   expect(hrssDisplayValue({ key: 'handlingRecordStatus', label: '采集状态' }, 'skipped-pending')).toBe('待受理，暂无办理记录');

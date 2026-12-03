@@ -181,14 +181,14 @@ describe('人社访问凭据与接口边界',()=>{
       const headers=new Headers(init.headers);
       if(headers.get('user-agent')?.includes('数据融合助手'))return new Response(null,{status:500});
       expect(headers.get('user-agent')).toBe(agent.replace(/ 数据融合助手\/[^ ]+| Electron\/[^ ]+/g, ''));
-      expect(headers.get('access-token')).toBe('fixture-valid-browser-session');
-      return json({appcode:'200',success:true,data:{total:0}});
+      expect(headers.has('access-token')).toBe(false);
+      return json({serviceSuccess:true,data:{curUserAccount:{loginId:'fixture-login',userId:'fixture-user'}}});
     });
     vi.mocked(session.fromPartition).mockReturnValue({getUserAgent:()=>agent,fetch:nativeFetch} as unknown as ReturnType<typeof session.fromPartition>);
     const client=new HrssClient({now,minimumIntervalMs:0});client.acceptBrowserAccessToken('fixture-valid-browser-session');
     await expect(client.validateSession(AbortSignal.timeout(1000))).resolves.toEqual({displayName:'广东人社门户会话'});
     expect(nativeFetch).toHaveBeenCalledOnce();
-    expect(new URL(nativeFetch.mock.calls[0][0]).pathname).toBe('/employment/main/rest/e/v1/jygl/jysyxxcx/syxx/page/cnt');
+    expect(new URL(nativeFetch.mock.calls[0][0]).pathname).toBe('/portal/indexRestService/getCurUserAccount');
     expect(client.hasAccessToken()).toBe(true);
   });
   it('sends access credentials to normal lists and WGBT cookies only to WGBT',async()=>{
@@ -232,15 +232,13 @@ describe('人社子会话准备状态与换代保护',()=>{
   const trainingHtml=`<form name="editform"><input name="BAE001" value="163374"></form><script>WHEREKEY='fixture';headtoken='hz_zxzj';</script>`;
   const trainingParams={confid:'jycyzjgl_cypxbt_cxjd_bljdcxjglb'};
 
-  it('reports missing employment, WGBT and training credentials as not-ready without declaring expiry',async()=>{
+  it('reports missing business credentials as not-ready independently of portal verification',async()=>{
     const fetcher=vi.fn();const client=new HrssClient({fetcher,minimumIntervalMs:0});
-    await expect(client.validateSession(new AbortController().signal)).rejects.toMatchObject({code:'SYSTEM_LOGIN_REQUIRED',details:{reason:'HRSS_EMPLOYMENT_NOT_READY'}});
     await expect(client.request(source,{})).rejects.toMatchObject({code:'SYSTEM_LOGIN_REQUIRED',details:{reason:'HRSS_EMPLOYMENT_NOT_READY'}});
     await expect(client.request(wgbt,{})).rejects.toMatchObject({code:'SYSTEM_LOGIN_REQUIRED',details:{reason:'HRSS_WGBT_NOT_READY'}});
     await expect(client.prepareTrainingSession()).rejects.toMatchObject({code:'SYSTEM_LOGIN_REQUIRED',details:{reason:'HRSS_TRAINING_NOT_READY'}});
     expect(fetcher).not.toHaveBeenCalled();
     client.acceptBrowserCookie('WGBT_SESSION=fixture-valid');client.acceptTrainingCookie('hz_zxzj=fixture-valid');const saved=client.exportSession();
-    await expect(client.validateSession(new AbortController().signal)).rejects.toMatchObject({code:'SYSTEM_LOGIN_REQUIRED'});
     expect(client.exportSession()).toEqual(saved);
   });
 

@@ -126,6 +126,22 @@ it('keeps original matters list-only and creates an empty history sheet for a pe
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+it('retains optional recognition verification fields through Excel and JSON export',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'hrss-recognition-export-'));
+  try{
+    const service=new LocalExportService();
+    const records=[{systemId:'guangdong-hrss',matterId:'street-employment-difficulty-recognition',recordKey:'case-1',firstSeenAt:1,updatedAt:1,
+      data:{applyBh:'TEST-RECOGNITION',handlingRecordStatus:'collected',handlingRecords:[{operator:'审核人员全名',verificationResult:'核验通过',verificationNote:'完整核验说明',token:'SECRET'}]}}];
+    const columns=[{key:'applyBh',label:'申请编号'}],path=join(directory,'recognition.xlsx');
+    await service.export(path,'xlsx',records,undefined,columns);
+    const workbook=new ExcelJS.Workbook();await workbook.xlsx.readFile(path);
+    const history=JSON.stringify(workbook.getWorksheet('办理记录')!.getSheetValues());
+    expect(history).toContain('系统核验结果');expect(history).toContain('完整核验说明');expect(history).not.toContain('SECRET');
+    const jsonPath=join(directory,'recognition.json');await service.export(jsonPath,'json',records,undefined,columns);
+    const json=await readFile(jsonPath,'utf8');expect(json).toContain('完整核验说明');expect(json).not.toContain('SECRET');
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+
 it('exports Shenzhen cases and their full process snapshots in separate sheets without requiring a process number', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'shenzhen-process-export-'));
   try {

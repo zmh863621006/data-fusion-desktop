@@ -14,16 +14,21 @@ beforeEach(() => { vi.clearAllMocks(); f.handlers.clear(); registerIpcHandlers((
 
 it('serializes two department menus while separating existing date rules from unverified street adapters', async () => {
   const matters = await f.handlers.get(IPC_CHANNELS.mattersList)!(event, 'guangdong-hrss');
-  expect(matters).toHaveLength(40); expect(() => structuredClone(matters)).not.toThrow();
+  expect(matters).toHaveLength(36); expect(() => structuredClone(matters)).not.toThrow();
   expect(matters.every((matter: any) => matter.querySchema.length === 2)).toBe(true);
   const existing = matters.filter((matter: any) => !matter.id.startsWith('street-'));
   expect(existing.filter((matter: any) => matter.dateFilter?.mode === 'pending').map((matter:any)=>matter.id).sort()).toEqual(['one-time-job-expansion-subsidy','poverty-alleviation-personnel']);
-  expect(matters.filter((matter: any) => matter.id.startsWith('street-')).every((matter: any) => matter.queryAvailable === false && matter.dateFilter?.mode === 'pending')).toBe(true);
+  const streetClones=matters.filter((matter:any)=>matter.id.startsWith('street-'));
+  const available=streetClones.filter((matter:any)=>matter.queryAvailable!==false);
+  const protectedMatters=streetClones.filter((matter:any)=>matter.queryAvailable===false);
+  expect(available).toHaveLength(10);expect(protectedMatters).toHaveLength(4);
+  expect(available.every((matter:any)=>matter.dateFilter?.mode==='applied'&&matter.dateFilter.message.includes('申请日期'))).toBe(true);
+  expect(protectedMatters.every((matter:any)=>matter.dateFilter?.mode==='pending')).toBe(true);
   const poverty=matters.find((matter:any)=>matter.id==='poverty-alleviation-personnel');
   expect(poverty.dateFilter.message).toBe('');
   expect(poverty.defaultFilters).toEqual({startDate:'2026-11-01',endDate:'2026-11-05'});
   const streetMatters = matters.filter((matter: any) => matter.departmentId === 'subdistrict-office');
-  expect(streetMatters).toHaveLength(22);
+  expect(streetMatters).toHaveLength(18);
   expect(streetMatters.filter((matter: any) => !matter.id.startsWith('street-')).every((matter: any) => matter.dateFilter.mode==='applied')).toBe(true);
 });
 

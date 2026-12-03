@@ -40,6 +40,13 @@ describe('window workload filters and access boundary', () => {
     expect(JSON.stringify(result)).not.toMatch(/UNAUTHORIZED|SECRET|untrusted/);
     expect(result.options.matters).toHaveLength(1);
   });
+  it('excludes unemployment and all three tracking services from street statistics even with stale scope input',()=>{
+    const removed=['street-unemployment','street-graduate-tracking-service','street-difficult-tracking-service','street-unemployment-tracking-service'];
+    const result=build({scopes:[scope(),...removed.map(id=>scope(HRSS,id))],records:[row(),...removed.map(id=>row({handlingRecords:[event({operator:'不应出现的人员'})]},{matterId:id}))]});
+    expect(result.summary).toMatchObject({authorizedMatterCount:1,caseCount:1,eventCount:1});
+    expect(result.options.matters).toHaveLength(1);
+    expect(JSON.stringify(result)).not.toContain('不应出现的人员');
+  });
   it('distinguishes never collected, a known empty batch and a local-only ledger', () => {
     expect(build({ scopes: [scope(HRSS, STREET, { hasData: false, lastSuccessAt: null, queryAvailable: false })] }))
       .toMatchObject({ summary: { caseCount: null, eventCount: null }, coverage: { state: 'not-synced', unavailableMatterCount: 1 }, daily: [] });

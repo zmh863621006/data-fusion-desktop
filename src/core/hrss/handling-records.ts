@@ -1,6 +1,32 @@
 import shenzhenCatalog from '../../plugins/shenzhen-integrated-services/matter-catalog.json';
 import { HRSS_SYSTEM_ID, isHrssStreetMatter } from './matter-scopes';
 
+export type HrssStreetSubsidyBusType = '01' | '02';
+
+/** Exact SpHandlingRecord bindings from each source query page; human-resource list ids are excluded. */
+const STREET_SUBSIDY_BUS_TYPES: Readonly<Record<string, HrssStreetSubsidyBusType>> = {
+  'enterprise-hiring-difficult-personnel-subsidy': '02',
+  'enterprise-hiring-difficult-personnel-post-subsidy': '02',
+  'retired-military-employment-subsidy': '02',
+  'street-self-employment-identity': '01',
+  'street-job-seeking-startup-subsidy': '02',
+  'street-graduate-flexible-employment-subsidy': '01',
+  'street-difficult-flexible-employment-subsidy': '01',
+  'street-one-time-startup-subsidy': '01',
+  'street-startup-rent-subsidy': '01',
+  'street-startup-employment-subsidy': '02',
+  'street-employment-internship-subsidy': '02',
+  'street-greater-bay-youth-living-subsidy': '01',
+};
+
+export function hrssStreetSubsidyBusType(matterId: string): HrssStreetSubsidyBusType | undefined {
+  return Object.hasOwn(STREET_SUBSIDY_BUS_TYPES, matterId) ? STREET_SUBSIDY_BUS_TYPES[matterId] : undefined;
+}
+
+export function isHrssEmploymentHandlingMatter(matterId:string):boolean {
+  return matterId==='street-employment-difficulty-recognition';
+}
+
 export function hasHrssHandlingRecords(systemId: string, matterId: string): boolean {
   return systemId === HRSS_SYSTEM_ID && isHrssStreetMatter(matterId);
 }
@@ -20,6 +46,8 @@ export interface HrssHandlingRecord {
   action: string;
   result: string;
   opinion: string;
+  verificationResult?: string;
+  verificationNote?: string;
 }
 
 export const HRSS_HANDLING_COLUMNS: ReadonlyArray<{ key: keyof HrssHandlingRecord; label: string }> = [
@@ -30,6 +58,11 @@ export const HRSS_HANDLING_COLUMNS: ReadonlyArray<{ key: keyof HrssHandlingRecor
   { key: 'action', label: '办理操作' },
   { key: 'result', label: '办理结果' },
   { key: 'opinion', label: '办理意见' },
+];
+
+export const HRSS_OPTIONAL_HANDLING_COLUMNS: ReadonlyArray<{key:'verificationResult'|'verificationNote';label:string}>=[
+  {key:'verificationResult',label:'系统核验结果'},
+  {key:'verificationNote',label:'系统核验说明'},
 ];
 
 export interface HandlingRecord extends HrssHandlingRecord {
@@ -72,10 +105,11 @@ export const SHENZHEN_HANDLING_EXPORT_COLUMNS: readonly HandlingColumn[] = [
   { key: 'sourceRecordId', label: '记录编号' },
 ];
 
-export function handlingColumns(systemId: string, forExport = false): readonly HandlingColumn[] {
+export function handlingColumns(systemId: string, forExport = false, records?: readonly HandlingRecord[]): readonly HandlingColumn[] {
   return systemId === shenzhenCatalog.id
     ? forExport ? SHENZHEN_HANDLING_EXPORT_COLUMNS : SHENZHEN_HANDLING_COLUMNS
-    : HRSS_HANDLING_COLUMNS;
+    : [...HRSS_HANDLING_COLUMNS,...HRSS_OPTIONAL_HANDLING_COLUMNS.filter(column=>forExport&&records===undefined
+      || (records??[]).some(record=>forExport?Object.hasOwn(record,column.key):Boolean(record[column.key])))];
 }
 
 const scalar = (value: unknown): string => typeof value === 'string' || typeof value === 'number' ? String(value) : '';
@@ -84,7 +118,8 @@ const scalar = (value: unknown): string => typeof value === 'string' || typeof v
 export function readHrssHandlingRecords(value: unknown): HrssHandlingRecord[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is Record<string, unknown> => !!item && typeof item === 'object' && !Array.isArray(item))
-    .map(item => Object.fromEntries(HRSS_HANDLING_COLUMNS.map(({ key }) => [key, scalar(item[key])])) as unknown as HrssHandlingRecord);
+    .map(item => Object.fromEntries([...HRSS_HANDLING_COLUMNS,...HRSS_OPTIONAL_HANDLING_COLUMNS.filter(({key})=>Object.hasOwn(item,key))]
+      .map(({ key }) => [key, scalar(item[key])])) as unknown as HrssHandlingRecord);
 }
 
 export function readHandlingRecords(value: unknown, systemId: string): HandlingRecord[] {

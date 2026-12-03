@@ -12,12 +12,32 @@ const definition=(id:string)=>HRSS_MATTER_BY_ID.get(id)!;
 const context={page:1,pageSize:200,filters:{}};
 const raw=(id:string)=>({bce097:id,aab004:'测试单位',aac147:'TEST-ID',aac003:'列表姓名',bce076:id,bce324:id,cdc151:id,bdzz77:id,CCD002:id,aab998:'UNIT',bae062:'2026-01-01'});
 const originalMatters=()=>HRSS_MATTER_DEFINITIONS.filter(m=>m.departmentId!=='subdistrict-office');
+const addedStreetSubsidies = [
+  ['self-employment-identity', '01'], ['job-seeking-startup-subsidy', '02'],
+  ['graduate-flexible-employment-subsidy', '01'], ['difficult-flexible-employment-subsidy', '01'],
+  ['one-time-startup-subsidy', '01'], ['startup-rent-subsidy', '01'], ['startup-employment-subsidy', '02'],
+  ['employment-internship-subsidy', '02'], ['greater-bay-youth-living-subsidy', '01'],
+] as const;
 
 it('does not fall back to a human-resources list when a street handling adapter has not been verified',async()=>{
   const request=vi.fn(async()=>({total:0,rows:[]}));
-  const original=definition('unemployment'),street=definition('street-unemployment');
+  const original=definition('poverty-alleviation-personnel'),street=definition('street-poverty-alleviation-personnel');
   await expect(queryHrssLedger({request},{...street,queryAvailable:undefined,sources:original.sources},context,now)).rejects.toThrow('办理记录查询');
   expect(request).not.toHaveBeenCalled();
+});
+
+it('collects recognition audit history with its real join id only for the street copy',async()=>{
+  const request=vi.fn(async(_source:HrssListSource,_params:Record<string,unknown>)=>({total:1,rows:[{...raw('RECOGNITION-1'),cde810:'real-join-id',cdc138:'2026-11-04'}]}));
+  const requestEmploymentHandlingRecords=vi.fn(async()=>({total:1,rows:[{cde804Name:'审核',cde805Name:'通过',aae203:'原始意见',cde806Name:'办理人全名',cde807Name:'测试街道',cde808:'2026-11-04T09:00:00'}]}));
+  const dates={...context,filters:{startDate:'2026-11-01',endDate:'2026-11-04'}};
+  const result=await queryHrssLedger({request,requestEmploymentHandlingRecords},definition('street-employment-difficulty-recognition'),dates,now);
+  expect(request.mock.calls[0][1]).toMatchObject({cdc138Begin:'2026-11-01',cdc138End:'2026-11-04'});
+  expect(requestEmploymentHandlingRecords).toHaveBeenCalledWith({current:1,size:40,cde803:'real-join-id'},undefined);
+  expect(result.rows[0]).toMatchObject({handlingRecordCount:1,handlingRecords:[{operator:'办理人全名',opinion:'原始意见',step:'审核'}]});
+  requestEmploymentHandlingRecords.mockClear();
+  const human=await queryHrssLedger({request,requestEmploymentHandlingRecords},definition('employment-difficulty-recognition'),dates,now);
+  expect(human.rows[0]).not.toHaveProperty('handlingRecords');
+  expect(requestEmploymentHandlingRecords).not.toHaveBeenCalled();
 });
 
 describe('广东人社台账目录和列表投影',()=>{
@@ -87,6 +107,27 @@ describe('街道办列表筛选与办理记录回流',()=>{
     const result=await queryHrssLedger({request,requestHandlingRecords},definition(id),selected,now);
     expect(result.total).toBe(1);expect(result.rows[0]).toMatchObject({applyBh:'P',currentLink:'待受理',handlingRecordCount:0,handlingRecordStatus:'skipped-pending',handlingRecords:[]});
     expect(requestHandlingRecords).not.toHaveBeenCalled();
+  });
+  it.each(addedStreetSubsidies)('queries the independent street %s with its actual source handling type %s',async(baseId,busType)=>{
+    const original=definition(baseId),street=definition('street-'+baseId);
+    expect(street.id).not.toBe(original.id);expect(street.collectionMode).toBe('handling');
+    expect(street.queryAvailable).toBeUndefined();expect(street.sources).toEqual(original.sources);
+    const request=vi.fn(async()=>({total:2,rows:[pending('P'),active('A')]}));
+    const requestHandlingRecords=vi.fn(async()=>({total:1,rows:[{...handling('LOG-1','2026-12-03'),bae046Name:'窗口原始姓名',bee071:'保留完整办理意见'}]}));
+    const result=await queryHrssLedger({request,requestHandlingRecords},street,selected,now);
+    expect(request).toHaveBeenCalledWith(street.sources[0],expect.objectContaining({
+      ...original.sources[0].params,adc705Begin:'2026-11-01',adc705End:'2026-11-02',current:1,size:200,
+    }),undefined,false,undefined);
+    expect(requestHandlingRecords).toHaveBeenCalledTimes(1);
+    expect(requestHandlingRecords).toHaveBeenCalledWith({current:1,size:200,bzd417:'FLOW-A',aaa025:busType},undefined);
+    expect(result.rows).toHaveLength(2);
+    expect(result.rows[0]).toMatchObject({applyBh:'P',handlingRecordCount:0,handlingRecordStatus:'skipped-pending',handlingRecords:[]});
+    expect(result.rows[1]).toMatchObject({applyBh:'A',handlingRecordCount:1,handlingRecordStatus:'collected',handlingRecords:[{
+      operator:'窗口原始姓名',opinion:'保留完整办理意见',handledAt:'2026-12-03',
+    }]});
+    expect(result.rows[1]).not.toHaveProperty('bzd417');expect(result.rows[1]).not.toHaveProperty('adminToken');
+    expect(street.columns.filter(column=>column.key==='handlingRecordCount')).toHaveLength(1);
+    expect(original.columns.some(column=>column.key==='handlingRecordCount')).toBe(false);
   });
   it('saves an entire page of pending cases and then continues to later accepted cases',async()=>{
     const request=vi.fn(async(_source,params)=>({total:201,rows:params.current===1?Array.from({length:200},(_,i)=>pending(`P-${i}`)):[active('A')]}));

@@ -1,7 +1,8 @@
 import type { BusinessMatter } from '../query/types';
 import { hrssBaseMatterId, isHrssStreetMatter } from './matter-scopes';
+import { hrssStreetSubsidyBusType, isHrssEmploymentHandlingMatter } from './handling-records';
 
-const unverifiedStreetMatter = (matterId: string) => isHrssStreetMatter(matterId) && hrssBaseMatterId(matterId) !== matterId;
+const unverifiedStreetMatter = (matterId: string) => isHrssStreetMatter(matterId) && hrssBaseMatterId(matterId) !== matterId && !hrssStreetSubsidyBusType(matterId)&&!isHrssEmploymentHandlingMatter(matterId);
 
 function localDate(time: number): string { return new Date(time + 8 * 3_600_000).toISOString().slice(0, 10); }
 
@@ -15,7 +16,7 @@ export function hrssDateFilter(matterId: string): NonNullable<BusinessMatter['da
   const basis = hrssDateBasis(matterId);
   if (basis) return { mode: 'applied', message: matterId === 'youth-internship-agreement'
     ? '审核列表按申请日期、查询列表按见习开始日期筛选；两个列表分别保留。'
-    : `按所选${basis.label}查询原系统列表。${SUBDISTRICT_IDS.has(matterId) ? '保留待受理办件；其他办件继续提取全部办理记录。' : ''}` };
+    : `按所选${basis.label}查询原系统列表。${isHrssStreetMatter(matterId) ? '保留待受理办件；其他办件继续提取全部办理记录。' : ''}` };
   return { mode: 'pending', message: matterId === 'poverty-alleviation-personnel'
     ? ''
     : '该事项日期条件尚未验证，所选日期仅记录到任务。' };
@@ -30,6 +31,8 @@ const SUBDISTRICT_IDS = new Set(['enterprise-hiring-difficult-personnel-subsidy'
 /** Match actual source controls, rather than assuming every list uses application dates. */
 export function hrssDateBasis(matterId: string): { field: string; label: string } | undefined {
   if (unverifiedStreetMatter(matterId)) return undefined;
+  if (hrssStreetSubsidyBusType(matterId)) return { field: 'adc705', label: '申请日期' };
+  if (isHrssEmploymentHandlingMatter(matterId)) return {field:'cdc138',label:'申请日期'};
   if (matterId === 'unemployment') return { field: 'bce089', label: '登记日期' };
   if (matterId === 'employment-difficulty-recognition') return { field: 'cdc138', label: '申请日期' };
   if (matterId === 'youth-internship-unit') return { field: 'cdc111', label: '申请日期' };
