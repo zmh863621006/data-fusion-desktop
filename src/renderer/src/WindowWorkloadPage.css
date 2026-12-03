@@ -95,7 +95,7 @@ body:has(.window-workload) { min-width:0; }
 .ww-people-toolbar > span { color:var(--ww-muted); font-size:11px; line-height:1.6; }
 .ww-pagination { display:flex; align-items:center; gap:14px; padding-top:16px; color:var(--ww-muted); font-size:12px; }
 .ww-pagination > span { margin-right:auto; }
-.ww-pagination label,.ww-pagination > div { display:flex; align-items:center; gap:10px; }
+.ww-pagination label,.ww-pagination > div { display:flex; align-items:center; gap:10px; white-space:nowrap; flex-shrink:0; }
 .ww-pagination button,.ww-pagination select { min-height:44px; padding:7px 12px; color:var(--ww-ink); border:1px solid var(--ww-line); border-radius:8px; background:var(--ww-panel); }
 .ww-pagination button:hover:not(:disabled) { color:var(--ww-blue); background:var(--accent-soft,#e8f2ff); }
 .ww-people tbody tr:hover { background:var(--accent-soft,#e8f2ff); }
