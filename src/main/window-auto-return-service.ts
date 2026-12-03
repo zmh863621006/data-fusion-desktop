@@ -103,7 +103,8 @@ export class WindowAutoReturnService {
       // Enabling while already logged in is also an explicit request to collect.
       this.authenticated.delete(id);
       const state = await this.deps.plugin(id)?.getSessionState();
-      if (state && this.versions.get(id) === saveVersion && (await this.plan(id)).enabled) this.onSessionState(id, state.status);
+      const latest = await this.plan(id);
+      if (state && latest.enabled && this.versions.get(id) === saveVersion) this.onSessionState(id, state.status);
     }
     return this.state(id);
   }
