@@ -52,7 +52,13 @@ export interface QueryContext {
   onProgress?(progress: { current: number; total?: number; message?: string }): void;
   /** Trusted main-process read-only day journal, never accepted from renderer input. */
   checkpoint?: QueryCheckpoint;
+  /** Account-bound main-process history cache; never parsed from renderer input. */
+  handlingCache?: QueryHandlingCache;
   resumeFromTaskId?: string;
+}
+export interface QueryHandlingCache {
+  load(recordKey: string): Promise<Record<string, unknown> | null>;
+  invalidate?(recordKey: string): Promise<void>;
 }
 export interface QueryCheckpoint {
   load(day: string): Promise<Record<string, unknown>[] | null>;

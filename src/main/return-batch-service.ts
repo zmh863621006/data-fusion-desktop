@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { AppError } from '../core/errors/app-error';
 import { taskHasGaps } from '../core/tasks/outcome';
 import { requireAuthenticatedSession } from '../core/session/require-authenticated';
+import { assertFeatureLicensed } from '../core/license/gate';
 import { parseIdentifier, parseQueryContext } from '../core/ipc/validation';
 import type { LicenseGrant } from '../core/license/types';
 import type { BusinessSystemPlugin } from '../core/plugins/types';
@@ -58,12 +59,13 @@ export class ReturnBatchService {
     try {return await operation();} finally {release();}
   }
 
-  async submit(systemInput:unknown,input:unknown,resumeTasks?:ReadonlyMap<string,string>):Promise<ReturnBatchCreated> {
+  async submit(systemInput:unknown,input:unknown,resumeTasks?:ReadonlyMap<string,string>,automatic=false,automaticGuard?:()=>Promise<void>):Promise<ReturnBatchCreated> {
     const systemId=parseIdentifier(systemInput,'系统标识'),selection=parseReturnBatchInput(input);
     return this.serialized(async()=>{
       const plugin=this.dependencies.plugin(systemId);
       if (!plugin) throw invalid('业务系统不存在');
-      await this.dependencies.requireLicense(systemId);
+      const batchGrant = await this.dependencies.requireLicense(systemId);
+      if (automatic) assertFeatureLicensed(batchGrant, 'auto-sync');
       const problems:string[]=[];
       const plans:Array<{matterId:string;name:string;query:QueryContext;key:string}>=[];
       for (const matterId of selection.matterIds) {
@@ -85,6 +87,7 @@ export class ReturnBatchService {
         || object(task.details?.returnContext) && object(task.details.returnContext.filters) && returnTaskFingerprint(systemId,plan.matterId,task.details.returnContext.filters)===plan.key))) problems.push(`${plan.name}：相同条件的任务已在队列中`);
       if (problems.length) throw invalid(problems.join('\n'));
       requireAuthenticatedSession(await plugin.getSessionState());
+      if (automatic) await automaticGuard?.();
       this.dependencies.tasks().resumeSystem(systemId);
       const batchId=randomUUID();
       const created=await this.dependencies.tasks().enqueueBatch(plans.map((plan,index)=>({
@@ -92,10 +95,13 @@ export class ReturnBatchService {
         metadata:{type:'data-return',systemId,matterId:plan.matterId,details:{
           ...(systemId==='guangdong-hrss'?hrssReturnDateDetails(plan.matterId,plan.query.filters):{startDate:selection.startDate,endDate:selection.endDate,...(systemId==='government-info'?{dateBasis:'bj_bjsj'}:{})}),
           returnBatchId:batchId,returnBatchOrder:index,returnBatchSize:plans.length,returnFingerprint:plan.key,returnContext:structuredClone(plan.query),
+          ...(automatic ? { automaticReturn: true } : {}),
         }},
         executor:async(context:TaskContext)=>{
           try {
-            await this.dependencies.requireLicense(systemId,plan.matterId);
+            const grant = await this.dependencies.requireLicense(systemId,plan.matterId);
+            if (automatic) assertFeatureLicensed(grant, 'auto-sync');
+            if (automatic) await automaticGuard?.();
             context.signal.throwIfAborted();
             return await this.dependencies.execute(systemId,plan.matterId,context,structuredClone(plan.query));
           }

@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { AppError } from '../../core/errors/app-error';
 import type { QueryContext, QueryPage } from '../../core/query/types';
+import { markHandlingCache, readCachedHandling } from '../../core/query/handling-cache';
+import { shenzhenHandlingCacheFingerprint } from './handling-cache';
 import { SHENZHEN_MAX_HISTORY, SHENZHEN_MAX_RECORDS, SHENZHEN_SYSTEM_ID, shenzhenRecordMatterId, type ShenzhenMatter } from './catalog';
 
 export interface ShenzhenQueryClient {
@@ -105,7 +107,7 @@ export async function queryShenzhenCases(client: ShenzhenQueryClient, matter: Sh
   const source = await client.list(shenzhenListParameters(filters), context.signal);
   cancelled(context.signal);
   if (!Array.isArray(source) || source.length > SHENZHEN_MAX_RECORDS || source.some(row => !object(row))) throw failed('经办列表格式无效或超过五万条，请缩小日期范围');
-  const selected = new Map<string, ShenzhenRecord>(), aliases = new Map<string, string>();
+  const selected = new Map<string, ShenzhenRecord>(), aliases = new Map<string, string>(), cacheFingerprints = new Map<string, string | undefined>();
   let undated = 0;
   const dateField = { received: 'receivedAt', accepted: 'acceptedAt', finished: 'finishedAt' }[filters.dateType];
   for (const raw of source) {
@@ -125,10 +127,12 @@ export async function queryShenzhenCases(client: ShenzhenQueryClient, matter: Sh
       projected.caseNumber = projected.processNumber || projected.applicationNumber;
       if (existingKey !== projected.recordKey) {
         selected.delete(existingKey);
+        cacheFingerprints.delete(existingKey);
         for (const [alias, key] of aliases) if (key === existingKey) aliases.set(alias, projected.recordKey);
       }
     }
     selected.set(projected.recordKey, projected);
+    cacheFingerprints.set(projected.recordKey, shenzhenHandlingCacheFingerprint(raw, projected));
     for (const key of keys) aliases.set(key, projected.recordKey);
   }
   const records = [...selected.values()];
@@ -137,13 +141,20 @@ export async function queryShenzhenCases(client: ShenzhenQueryClient, matter: Sh
     cancelled(context.signal);
     const row = records[index];
     try {
-      const logs = await client.handling(row.processNumber ? { ywlsh: row.processNumber } : { lsh: row.applicationNumber }, context.signal);
-      cancelled(context.signal);
-      row.handlingRecords = projectShenzhenHandling(logs);
-      row.handlingRecordCount = row.handlingRecords.length; row.handlingRecordStatus = 'collected';
+      const fingerprint = cacheFingerprints.get(row.recordKey);
+      const cached = await readCachedHandling(row, fingerprint, context.handlingCache, context.signal);
+      if (cached) Object.assign(row, cached);
+      else {
+        const logs = await client.handling(row.processNumber ? { ywlsh: row.processNumber } : { lsh: row.applicationNumber }, context.signal);
+        cancelled(context.signal);
+        row.handlingRecords = projectShenzhenHandling(logs);
+        row.handlingRecordCount = row.handlingRecords.length; row.handlingRecordStatus = 'collected';
+        markHandlingCache(row, fingerprint);
+      }
     } catch (error) {
       cancelled(context.signal);
-      if (error instanceof AppError && ['TASK_CANCELLED', 'SESSION_EXPIRED', 'SYSTEM_LOGIN_REQUIRED', 'REMOTE_RATE_LIMITED'].includes(error.code)) throw error;
+      if (error instanceof AppError && (['TASK_CANCELLED', 'SESSION_EXPIRED', 'SYSTEM_LOGIN_REQUIRED', 'REMOTE_RATE_LIMITED'].includes(error.code)
+        || error.details?.reason === 'QUERY_HANDLING_CACHE_SESSION_CHANGED')) throw error;
       partial++; if (error instanceof AppError && error.code === 'REMOTE_TIMEOUT') timeouts++;
       row.handlingRecordError = '本次办理过程读取失败，办件已保留，可重新回流补齐。';
     }

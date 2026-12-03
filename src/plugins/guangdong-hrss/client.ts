@@ -1,6 +1,7 @@
 import { session } from 'electron';
 import { load } from 'cheerio';
 import { AppError } from '../../core/errors/app-error';
+import { createHash } from 'node:crypto';
 import { HrssRequestGate, isHrssRequestTimeout } from './request-gate';
 import { businessRequestUserAgent } from '../../core/network/user-agent';
 import { HRSS_MATTER_DEFINITIONS, HRSS_ORIGIN, HRSS_PARTITION, type HrssListSource } from './catalog';
@@ -58,6 +59,8 @@ export class HrssClient {
   private trainingSessionGeneration?:number;
   private loginVisible=false;
   private portalVerified=false;
+  private verifiedAccountScope: string | null = null;
+  handlingCacheScope(): string | null { return !this.loginVisible ? this.verifiedAccountScope : null; }
   private sessionGeneration=0;
   private readonly generations:Record<CredentialKind,number>={access:0,wgbt:0,training:0};
   private readonly now: () => number;
@@ -82,7 +85,7 @@ export class HrssClient {
     this.gate=new HrssRequestGate(options.minimumIntervalMs);
   }
   acceptBrowserAccessToken(value: string): void {
-    if(!this.loginVisible && validCredential(value) && value.trim()!==this.credential.accessToken) {this.generations.access++;this.credential={...this.credential,accessToken:value.trim(),observedAt:this.now()};}
+    if(!this.loginVisible && validCredential(value) && value.trim()!==this.credential.accessToken) {this.generations.access++;this.verifiedAccountScope=null;this.credential={...this.credential,accessToken:value.trim(),observedAt:this.now()};}
   }
   acceptBrowserCookie(value: string): void {
     if(!this.loginVisible && validCredential(value) && /^[^=;\s]+=/.test(value) && value.trim()!==this.credential.rawCookie) {this.generations.wgbt++;this.credential={...this.credential,rawCookie:value.trim(),observedAt:this.now()};}
@@ -97,7 +100,7 @@ export class HrssClient {
   clearTrainingCookie():void {this.generations.training++;delete this.credential.trainingCookie;this.trainingSession=undefined;this.trainingSessionGeneration=undefined;}
   clearAccessToken(): void { this.generations.access++;delete this.credential.accessToken; }
   clearCookie(): void { this.generations.wgbt++;delete this.credential.rawCookie; }
-  clearSession(): void {this.sessionGeneration++;this.portalVerified=false;this.generations.access++;this.generations.wgbt++;this.generations.training++;this.credential={}; this.trainingSession=undefined;this.trainingSessionGeneration=undefined;}
+  clearSession(): void {this.sessionGeneration++;this.portalVerified=false;this.verifiedAccountScope=null;this.generations.access++;this.generations.wgbt++;this.generations.training++;this.credential={}; this.trainingSession=undefined;this.trainingSessionGeneration=undefined;}
   private credentialValue(kind:CredentialKind):string|undefined {return kind==='access'?this.credential.accessToken:kind==='wgbt'?this.credential.rawCookie:this.credential.trainingCookie;}
   private captureCredential(kind:CredentialKind):CredentialSnapshot {
     const value=this.credentialValue(kind);if(!value||this.loginVisible)throw notReady(kind);
@@ -310,6 +313,7 @@ export class HrssClient {
         this.portalVerified=false;
         throw failure('人社门户登录信息尚未确认，请稍后重新检测','HRSS_PORTAL_SESSION_UNVERIFIED');
       }
+      this.verifiedAccountScope=createHash('sha256').update(JSON.stringify(['hrss-account-v1',user.userId,user.loginId])).digest('hex');
       this.portalVerified=true;
       return {displayName:'广东人社门户会话'};
     },signal);

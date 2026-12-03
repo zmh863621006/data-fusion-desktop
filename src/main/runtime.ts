@@ -1,3 +1,5 @@
+import { HandlingCacheStore } from './query-handling-cache';
+import { WindowAutoReturnService } from './window-auto-return-service';
 import { PractitionerNumbers, type PractitionerNumberConfig } from '../core/config/practitioner-numbers';
 import { DefaultPluginRegistry, sourceOrigins } from '../core/plugins/types';
 import { publicationPlatformsForSystem } from '../core/publication/platforms';
@@ -206,6 +208,12 @@ export class AppRuntime {
   private supportService?: SupportService;
   private updateSnapshot?: () => AutomaticUpdateState;
   private checkpoints?: QueryCheckpointStore;
+  private handlingCacheStore?: HandlingCacheStore;
+  private windowAutoReturnService?: WindowAutoReturnService;
+  windowAutoReturn(): WindowAutoReturnService {
+    if (!this.windowAutoReturnService) throw new Error('自动回流模块尚未就绪');
+    return this.windowAutoReturnService;
+  }
 
   configureUpdateSnapshot(snapshot: () => AutomaticUpdateState): void { this.updateSnapshot = snapshot; }
   private clientInfo(): ClientInfo {
@@ -247,6 +255,7 @@ export class AppRuntime {
 
   resumeReturnQueue(state: {systemId:string;status:string}): void {
     if (state.status==='authenticated') this.tasks.resumeSystem(state.systemId);
+    this.windowAutoReturnService?.onSessionState(state.systemId, state.status);
     if (state.systemId === HOUSING_SYSTEM_ID) this.housingBindingService?.setAuthenticated(state.status === 'authenticated');
   }
 
@@ -318,6 +327,7 @@ export class AppRuntime {
     this.platformStore = new SqlitePlatformStore(database);
     await this.platformStore.initialize();
     this.checkpoints = new QueryCheckpointStore(database);await this.checkpoints.initialize();
+    this.handlingCacheStore = new HandlingCacheStore(database);await this.handlingCacheStore.initialize();
     this.healthPublicityService = new HealthPublicityService(database);
     await this.healthPublicityService.initialize();
     await this.platformStore.recoverInterruptedTasks();
@@ -415,6 +425,11 @@ export class AppRuntime {
       capture: (taskId, matterId, rows) => this.captureReturn(taskId, oneWindowCatalog.id, matterId, rows),
       businessOperation: operation => this.businessOperation(operation),
     });
+    this.windowAutoReturnService = new WindowAutoReturnService({ database, plugin: id => this.plugins.get(id),
+      authorize: id => this.requireLicense(id), tasks: () => this.tasks, batches: () => this.returnBatches(),
+      storedTasks: (id, batch) => this.platformStore!.returnBatchTasks(id, batch),
+      operation: work => this.businessOperation(work) });
+    await this.windowAutoReturnService.initialize(); this.windowAutoReturnService.start();
     await this.oneWindowService.initialize();
     this.oneWindowService.start();
     this.housingBindingService = new HousingBindingService({ database, tasks: this.tasks, client: housingClient,
@@ -660,6 +675,9 @@ export class AppRuntime {
     return { ...result, rows: visibleRows };
   }
 
+  private notifyRecordsChanged(systemId: string, matterId: string): void {
+    for (const listener of this.recordListeners) { try { listener({ systemId, matterId }); } catch { console.warn('本地数据刷新通知暂未送达'); } }
+  }
   onRecordsChanged(listener: (scope: { systemId: string; matterId: string }) => void): () => void {
     this.recordListeners.add(listener);
     return () => { this.recordListeners.delete(listener); };
@@ -834,11 +852,16 @@ export class AppRuntime {
       ? { ...defaults, ...requestedContext, filters: { ...defaults.filters, ...requestedContext.filters } }
       : defaults;
     let checkpoint: SessionBoundCheckpoint | undefined;
+    let handlingCache: ReturnType<HandlingCacheStore['bind']>;
     const bindCheckpoint = async () => {
       checkpoint = this.checkpoints && plugin.sessionRecovery
         ? await bindSessionCheckpoint(this.checkpoints, { taskId: context.taskId, resumeTaskId: queryContext.resumeFromTaskId,
           systemId, matterId, filters: queryContext.filters, snapshot: () => plugin.sessionRecovery!.snapshot() }) : undefined;
       if (checkpoint) queryContext.checkpoint = checkpoint;
+      if (['guangdong-hrss', SHENZHEN_SYSTEM_ID].includes(systemId) && plugin.sessionRecovery?.handlingCacheScope) {
+        handlingCache = this.handlingCacheStore?.bind(systemId, shenzhenRecordMatterId(systemId, matterId), () => plugin.sessionRecovery!.handlingCacheScope!());
+        queryContext.handlingCache = handlingCache;
+      }
     };
     if (systemId === 'guangdong-hrss') {
       const release = await this.waitForHrssReturn(context);
@@ -859,6 +882,7 @@ export class AppRuntime {
         } });
         if (context.signal.aborted) throw new Error('任务已取消');
         await checkpoint?.assertCurrent();
+    handlingCache?.assertCurrent();
         const skippedRequests = Number.isSafeInteger(result.skippedRequestCount) && result.skippedRequestCount! > 0
           ? result.skippedRequestCount! : 0;
         const skippedRecords = Number.isSafeInteger(result.skippedRecordCount) && result.skippedRecordCount! > 0
@@ -870,25 +894,28 @@ export class AppRuntime {
         const summary = await this.platformStore.transaction(async () => {
           if (context.signal.aborted) throw new Error('任务已取消');
           await checkpoint?.assertCurrent();
+          handlingCache?.assertCurrent();
           const rows = hrssStreetSubsidyBusType(matterId)
             ? canonicalHrssSubsidyRows(result.rows, await this.platformStore!.recordsForExport({ systemId, matterId })) : result.rows;
           const summary = await this.syncEngine!.preview(systemId, matterId, matter.uniqueKey, rows);
           context.report({ current: 0, total: summary.total, ...outcome,
             message: partial ? '正在保存已获取的数据，少量缺项已跳过' : '正在保存回流数据' });
           await this.syncEngine!.commit(systemId, matterId, summary);
+          await handlingCache?.save(result.rows);
           await this.platformStore!.replaceTaskOutput(context.taskId, systemId, matterId,
             summary.changes.map(change => ({ recordKey: change.key, data: change.current })));
           await this.captureReturn(context.taskId, systemId, matterId, summary.changes.map(change => ({ recordKey: change.key, data: change.current })));
           if (context.signal.aborted) throw new Error('任务已取消');
           return summary;
         });
+        this.notifyRecordsChanged(systemId, matterId);
         void this.returnUploads?.flush();
         if (!partial) await checkpoint?.clear();
         let completion = queryCompletionMessage ?? `回流完成，已保存 ${summary.total} 条`;
         if (partial && !/缺项|跳过/.test(completion)) {
           completion += `；有缺项已跳过，成功获取的数据已保留`;
         }
-        context.report({ current: summary.total, total: summary.total, ...outcome, message: completion });
+        context.report({ current: summary.total, total: summary.total, recordCount: summary.total, ...outcome, message: completion });
         return { total: summary.total, inserted: summary.inserted, updated: summary.updated, unchanged: summary.unchanged,
           ...outcome };
       } finally { release(); }
@@ -897,6 +924,7 @@ export class AppRuntime {
     const result = await matter.query({ ...queryContext, signal: context.signal, onProgress: context.report });
     if (context.signal.aborted) throw new Error('任务已取消');
     await checkpoint?.assertCurrent();
+    handlingCache?.assertCurrent();
     const storageMatterId = shenzhenRecordMatterId(systemId, matterId);
 
     const localRows: Record<string, unknown>[] = [];
@@ -930,7 +958,9 @@ export class AppRuntime {
         (incoming, previous) => mergeEnterpriseRecord(systemId, matter.mergeRecord ? matter.mergeRecord(incoming, previous) : incoming, previous));
       if (context.signal.aborted) throw new Error('任务已取消');
       await checkpoint?.assertCurrent();
+    handlingCache?.assertCurrent();
       await this.syncEngine!.commit(systemId, storageMatterId, summary);
+      await handlingCache?.save(result.rows);
       await this.platformStore!.replaceTaskOutput(context.taskId, systemId, matterId,
         summary.changes.map(change => ({ recordKey: change.key, data: change.current })));
       await this.captureReturn(context.taskId, systemId, matterId, summary.changes.map(change => ({ recordKey: change.key, data: change.current })));
@@ -944,6 +974,7 @@ export class AppRuntime {
       if (!this.practitionerNumbers) throw new Error('编号模块未就绪');
       return this.practitionerNumbers.withNumbers(matterId, enriched, commitRows);
     });
+    this.notifyRecordsChanged(systemId, matterId);
     void this.returnUploads?.flush();
     await checkpoint?.clear();
     const undated = result.undatedExcludedCount;
@@ -951,7 +982,7 @@ export class AppRuntime {
       ? `。另有 ${undated} 笔所选日期类型的时间无法确认，未纳入本批次，请在原系统核对。`
       : `。另有 ${undated} 条许可决定日期无法确认，未纳入本批次。可清空日期回流后核对。` : '';
     const incompleteHandlingCount = systemId === SHENZHEN_SYSTEM_ID ? result.rows.filter(row => row.handlingRecordStatus === 'failed').length : 0;
-    context.report({ current: 4, total: 4, message: `回流完成，共 ${summary.total} 条${incompleteHandlingCount ? `，办理过程待补齐${incompleteHandlingCount}笔` : ''}${warning}` });
+    context.report({ current: 4, total: 4, recordCount: summary.total, message: `回流完成，共 ${summary.total} 条${incompleteHandlingCount ? `，办理过程待补齐${incompleteHandlingCount}笔` : ''}${warning}` });
     return {
       total: summary.total,
       inserted: summary.inserted,
@@ -1161,7 +1192,7 @@ export class AppRuntime {
     this.shuttingDown = true;
     // Abort the queue before waiting for collectors that may be awaiting its HTTP work.
     const drains = [this.tasks.stop(), this.localEnrichment.stop(), this.returnUploads?.stop(),
-      this.housingBindingService?.stop(), this.rentalIntakeService?.stop(), this.oneWindowService?.stop(), this.licenseMonitor?.stop(), this.localMaintenance?.stop(),
+      this.housingBindingService?.stop(), this.rentalIntakeService?.stop(), this.oneWindowService?.stop(), this.windowAutoReturnService?.stop(), this.licenseMonitor?.stop(), this.localMaintenance?.stop(),
       ...this.plugins.list().map(plugin => plugin.loginPage?.cancelBackgroundWork?.()),
       this.activeBusinessOperations > 0 ? new Promise<void>(resolve => this.businessDrainWaiters.add(resolve)) : undefined];
     // Even a failed final write must not short-circuit draining other work.

@@ -59,14 +59,17 @@ const failed = (message: string) => new AppError('REMOTE_REQUEST_FAILED', `${mes
 const scalar = (value: unknown): string => typeof value === 'string' ? value.trim() : typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
 const normalizeName = (value: string): string => value.replace(/\(/g, '（').replace(/\)/g, '）');
 
-export function isHrssStreetPendingAcceptance(raw: Record<string, unknown>): boolean {
+export function hrssStreetStatus(raw: Record<string, unknown>): string {
   const code = scalar(raw.bbe955), name = normalizeName(scalar(raw.bbe955Name));
   const nameCode = STATUS_CODES.get(name);
   if (code && !Object.hasOwn(STATUS_NAMES, code)) throw failed('街道办列表包含无法识别的办理状态');
   if (code && nameCode && code !== nameCode) throw failed('街道办列表的办理状态与名称不一致');
   const status = code || nameCode;
   if (!status) throw failed('街道办列表缺少可核验的办理状态');
-  return status === '02';
+  return status;
+}
+export function isHrssStreetPendingAcceptance(raw: Record<string, unknown>): boolean {
+  return hrssStreetStatus(raw) === '02';
 }
 
 /** Source SpHandlingRecord uses bzd417/aaa025, not the list's batch id bke910. */

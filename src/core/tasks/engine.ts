@@ -9,6 +9,8 @@ export class TaskPausedError extends Error {
 }
 
 export interface TaskProgress {
+  /** Number of business records committed; independent of UI workflow step progress. */
+  recordCount?: number;
   current: number;
   total?: number;
   message?: string;

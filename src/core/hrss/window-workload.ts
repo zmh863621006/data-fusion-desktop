@@ -208,7 +208,7 @@ export function mergeWindowCollectionRanges(input: readonly WindowCollectionRang
 
 export function defaultWindowWorkloadFilters(now = Date.now()): WindowWorkloadFilters {
   const today = new Date(now + 8 * 3_600_000).toISOString().slice(0, 10);
-  return { startDate: today.slice(0, 7) + '-01', endDate: today };
+  return { startDate: today.slice(0, 4) + '-01-01', endDate: today };
 }
 
 /** Bound and validate the entire IPC filter object before using any field. */

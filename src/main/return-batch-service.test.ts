@@ -71,6 +71,18 @@ describe('batch return registration and authorization',()=>{
     expect(tasks.list()).toHaveLength(2);
     const next=await service.submit(systemId,{matterIds:['first'],startDate:'2026-10-01',endDate:'2026-10-31'});expect(next.count).toBe(1);
   });
+  it('checks automatic-sync permission again before each automatic child starts',async()=>{
+    grant.allowAutoSync=true; const pending=hold(); execute.mockImplementation(async()=>pending);
+    const batch=await service.submit(systemId,input(),undefined,true);await until(()=>execute.mock.calls.length===1);
+    grant.allowAutoSync=false;releases.shift()!();await until(()=>tasks.get(batch.taskIds[1])?.status==='failed');
+    expect(execute).toHaveBeenCalledTimes(1);expect(tasks.get(batch.taskIds[1])?.error).toContain('自动同步');
+    expect(tasks.get(batch.taskIds[0])?.details?.automaticReturn).toBe(true);
+  });
+  it('honors the trusted automatic switch guard before registering any task',async()=>{
+    grant.allowAutoSync=true;
+    await expect(service.submit(systemId,input(),undefined,true,async()=>{throw new Error('自动回流已关闭');})).rejects.toThrow('自动回流已关闭');
+    expect(tasks.list()).toHaveLength(0);expect(execute).not.toHaveBeenCalled();
+  });
 
   it('filters batch reads and cancellations by current matter grants and ignores forged system/batch scope',async()=>{
     const pending=hold();execute.mockImplementation(async()=>pending);

@@ -16,6 +16,8 @@ export interface SessionState {
 
 /** Main-process only. Never include these hooks or snapshots in IPC metadata. */
 export interface SessionRecovery {
+  /** Stable source account hash, available only after a real identity probe. Never exposed to renderer. */
+  handlingCacheScope?(): string | null;
   /** For systems whose browser cookies alone cannot authenticate a request. */
   apiCredentials?(): { revision: number; status: 'present' | 'missing' | 'expired' };
   snapshot(): Promise<Record<string, unknown> | null> | Record<string, unknown> | null;

@@ -19,8 +19,8 @@ const collected = () => build({ scopes: [{ ...scope, hasData: true, lastSuccessA
 }] });
 
 describe('window personnel dashboard presentation', () => {
-  it('uses Beijing current-month dates, independently from the executor timezone', () => {
-    expect(defaultWindowWorkloadFilters(Date.parse('2026-11-30T16:01:00Z'))).toEqual({ startDate: '2026-12-01', endDate: '2026-12-01' });
+  it('uses Beijing current-year dates, independently from the executor timezone', () => {
+    expect(defaultWindowWorkloadFilters(Date.parse('2026-11-30T16:01:00Z'))).toEqual({ startDate: '2026-01-01', endDate: '2026-12-01' });
   });
 
   it('offers a genuine loading state without fabricating staff workload', () => {

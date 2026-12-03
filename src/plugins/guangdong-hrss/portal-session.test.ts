@@ -4,6 +4,19 @@ import {HrssClient,HRSS_PORTAL_SESSION_PATH} from './client';
 import {HRSS_MATTER_BY_ID} from './catalog';
 const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status});
 const authenticated={serviceSuccess:true,data:{curUserAccount:{loginId:'fixture-login',userId:'fixture-user',userName:'合成用户'}}};
+it('binds reusable history to verified user identities rather than tokens, browser partitions or display names',async()=>{
+ let body=authenticated;
+ const client=new HrssClient({fetcher:async()=>reply(body),minimumIntervalMs:0});
+ client.acceptBrowserAccessToken('token-first');expect(client.handlingCacheScope()).toBeNull();
+ await client.validateSession(new AbortController().signal);const first=client.handlingCacheScope();expect(first).toMatch(/^[a-f0-9]{64}$/);
+ expect(JSON.stringify(client.exportSession())).not.toContain(first!);
+ client.clearSession();client.acceptBrowserAccessToken('new-token-same-account');expect(client.handlingCacheScope()).toBeNull();
+ await client.validateSession(new AbortController().signal);expect(client.handlingCacheScope()).toBe(first);
+ client.acceptBrowserAccessToken('another-token');expect(client.handlingCacheScope()).toBeNull();
+ body={serviceSuccess:true,data:{curUserAccount:{loginId:'another-login',userId:'another-user',userName:'合成用户'}}};
+ await client.validateSession(new AbortController().signal);expect(client.handlingCacheScope()).not.toBe(first);
+ client.restoreSession({accessToken:'persisted-token',handlingCacheScope:first});expect(client.handlingCacheScope()).toBeNull();
+});
 
 it('verifies the portal without a business token and keeps independent business requests guarded',async()=>{
  const fetcher=vi.fn(async()=>reply(authenticated));const client=new HrssClient({fetcher,minimumIntervalMs:0});

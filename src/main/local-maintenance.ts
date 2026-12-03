@@ -182,6 +182,8 @@ export async function applyPendingLocalRestore(userDataPath:string,exportDirecto
  const db=new NodeSqliteDriver(staging);try{
   const schedules=await db.all<{matter_id:string;schedule_json:string}>('SELECT matter_id,schedule_json FROM one_window_schedules').catch(()=>[]);
   for(const row of schedules){let s;try{s=JSON.parse(row.schedule_json);}catch{continue;}await db.run('UPDATE one_window_schedules SET schedule_json=?,next_run_at=NULL WHERE matter_id=?',[JSON.stringify({...s,enabled:false,loginAutoRun:false}),row.matter_id]);}
+  const autoPlans = await db.get<{ name: string }>("SELECT name FROM sqlite_master WHERE type='table' AND name='window_auto_return_plans'");
+  if (autoPlans) await db.run('UPDATE window_auto_return_plans SET enabled=0,last_batch_id=NULL,last_error=NULL');
   await fs.mkdir(exportDirectory,{recursive:true});await plain(exportDirectory);
   // An absent archived file must never point at a different machine's old path.
   try{await db.run("UPDATE one_window_batches SET file_path='' WHERE file_path IS NOT NULL AND file_path!=''");}catch{}

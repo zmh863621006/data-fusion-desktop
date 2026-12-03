@@ -19,9 +19,9 @@ const row = (values: Record<string, unknown> = {}, options: Partial<WindowWorklo
 const build = (values: Partial<WindowWorkloadInput> = {}) => buildWindowWorkload({ records: [], scopes: [scope()], filters, now: NOW, ...values });
 
 describe('window workload filters and access boundary', () => {
-  it('defaults to the Chinese current month independently from the host timezone', () => {
+  it('defaults to the Chinese current year independently from the host timezone', () => {
     const now = Date.parse('2026-11-30T17:00:00Z');
-    expect(defaultWindowWorkloadFilters(now)).toEqual({ startDate: '2026-12-01', endDate: '2026-12-01' });
+    expect(defaultWindowWorkloadFilters(now)).toEqual({ startDate: '2026-01-01', endDate: '2026-12-01' });
     expect(normalizeWindowWorkloadFilters(undefined, now)).toEqual(defaultWindowWorkloadFilters(now));
   });
   it.each([null, [], { startDate: '2026-02-30', endDate: '2026-03-01' }, { startDate: '2026-12-03', endDate: '2026-12-01' },

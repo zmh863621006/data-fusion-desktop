@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { WindowWorkloadPage } from './WindowWorkloadPage';
 import type { WindowWorkloadFilters } from '../../core/hrss/window-workload';
+import { subscribeWindowWorkloadRefresh, useWindowAutoReturnStates, WINDOW_AUTO_RETURN_SYSTEMS, windowAutoReturnNeedsRefresh } from './WindowAutoReturn';
+import type { WindowAutoReturnState } from '../../core/hrss/auto-return';
 
 const load = (filters: WindowWorkloadFilters) => window.desktopApi.windowWorkload.get(filters);
 const exportData = (filters: WindowWorkloadFilters) => window.desktopApi.windowWorkload.export(filters);
@@ -10,9 +12,20 @@ const folder = (path: string) => window.desktopApi.windowWorkload.openFolder(pat
 
 export function WindowWorkloadEntry({ fullscreenWindow = false, allowExport = true }: { fullscreenWindow?: boolean; allowExport?: boolean }) {
   const [mayExport, setMayExport] = useState(false);
+  const [refreshToken, setRefreshToken] = useState(0);
+  const autoReturnStates = useWindowAutoReturnStates(WINDOW_AUTO_RETURN_SYSTEMS);
+  const previousCompletion = useRef<WindowAutoReturnState[]>([]);
   const fetchData = useCallback(async (filters: WindowWorkloadFilters) => {
     const data = await load(filters); setMayExport(allowExport && data.allowExport); return data;
   }, [allowExport]);
+  useEffect(() => window.desktopApi.records.onChanged
+    ? subscribeWindowWorkloadRefresh(window.desktopApi.records.onChanged, () => setRefreshToken(value => value + 1)) : undefined, []);
+  useEffect(() => {
+    // Empty/unauthorized replies do not themselves indicate that local records changed.
+    if (!autoReturnStates.length) return;
+    if (windowAutoReturnNeedsRefresh(previousCompletion.current, autoReturnStates)) setRefreshToken(value => value + 1);
+    previousCompletion.current = autoReturnStates;
+  }, [autoReturnStates]);
   useEffect(() => {
     if (!fullscreenWindow) return;
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') close(); };
@@ -20,5 +33,5 @@ export function WindowWorkloadEntry({ fullscreenWindow = false, allowExport = tr
     return () => window.removeEventListener('keydown', onKey);
   }, [fullscreenWindow]);
   return <WindowWorkloadPage load={fetchData} onExport={mayExport ? exportData : undefined} onOpenExport={folder}
-    onFullscreen={fullscreenWindow ? undefined : open} onClose={fullscreenWindow ? close : undefined} />;
+    onFullscreen={fullscreenWindow ? undefined : open} onClose={fullscreenWindow ? close : undefined} refreshToken={refreshToken} autoReturnStates={autoReturnStates} />;
 }

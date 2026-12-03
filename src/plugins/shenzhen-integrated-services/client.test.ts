@@ -25,6 +25,14 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('Shenzhen read-only transport and credentials', () => {
+  it('binds handling reuse to a probed source user and clears that identity across credential changes', async () => {
+    let userId='same-user';const {client}=ready(vi.fn(async()=>reply({...identity,userId})));
+    expect(client.handlingCacheScope()).toBeNull();await client.validateSession();const first=client.handlingCacheScope();expect(first).toMatch(/^[a-f0-9]{64}$/);
+    expect(JSON.stringify(client.snapshot())).not.toContain(first!);
+    client.acceptToken(freshToken);expect(client.handlingCacheScope()).toBeNull();await client.validateSession();expect(client.handlingCacheScope()).toBe(first);
+    client.clear();userId='another-user';client.acceptToken(token);await client.validateSession();expect(client.handlingCacheScope()).not.toBe(first);
+    client.restore({token:freshToken,handlingCacheScope:first});expect(client.handlingCacheScope()).toBeNull();
+  });
   it('requires a captured token and never treats missing credentials as a session', async () => {
     const fetcher = vi.fn(); const client = new ShenzhenIntegratedClient({ fetcher });
     expect(client.apiCredentials()).toMatchObject({ status: 'missing' }); expect(client.snapshot()).toBeNull();

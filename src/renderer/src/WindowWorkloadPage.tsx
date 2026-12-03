@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent } from 'react';
 import type { WindowWorkloadData, WindowWorkloadFilters } from '../../core/hrss/window-workload';
+import type { WindowAutoReturnState } from '../../core/hrss/auto-return';
 import { handlingColumns } from '../../core/hrss/handling-records';
 import { AppIcon } from './AppIcon';
 import { Modal } from './Modal';
+import { WindowAutoReturnStatus } from './WindowAutoReturn';
 import './WindowWorkloadPage.css';
 
 export interface WindowWorkloadViewData extends WindowWorkloadData {
@@ -21,11 +23,13 @@ export interface WindowWorkloadPageProps {
   onFullscreen?(): void | Promise<void>;
   onClose?(): void;
   initialData?: WindowWorkloadViewData;
+  refreshToken?: number;
+  autoReturnStates?: readonly WindowAutoReturnState[];
 }
 
 export function defaultWindowWorkloadFilters(now = Date.now()): WindowWorkloadFilters {
   const today = new Date(now + 8 * 3_600_000).toISOString().slice(0, 10);
-  return { startDate: today.slice(0, 7) + '-01', endDate: today };
+  return { startDate: today.slice(0, 4) + '-01-01', endDate: today };
 }
 export function isWindowWorkloadAccessError(error: unknown): boolean {
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
@@ -39,7 +43,7 @@ const stamp = (value: number | null) => value === null ? '尚未回流' : new In
 const width = (value: number, max: number) => ({ '--workload-width': `${max > 0 ? Math.max(0, Math.min(100, value / max * 100)) : 0}%` } as CSSProperties);
 const validDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 
-export function WindowWorkloadPage({ load, onExport, onOpenExport, onFullscreen, onClose, initialData }: WindowWorkloadPageProps) {
+export function WindowWorkloadPage({ load, onExport, onOpenExport, onFullscreen, onClose, initialData, refreshToken, autoReturnStates = [] }: WindowWorkloadPageProps) {
   const [filters, setFilters] = useState<WindowWorkloadFilters>(() => initialData?.filters ?? defaultWindowWorkloadFilters());
   const [draft, setDraft] = useState<WindowWorkloadFilters>(filters);
   const [data, setData] = useState<WindowWorkloadViewData | null>(initialData ?? null);
@@ -55,28 +59,47 @@ export function WindowWorkloadPage({ load, onExport, onOpenExport, onFullscreen,
   const [detail, setDetail] = useState<WindowWorkloadViewData | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
+  const [refreshing, setRefreshing] = useState(false), [backgroundError, setBackgroundError] = useState(''), [backgroundRevision, setBackgroundRevision] = useState(0);
   const generation = useRef(0), detailGeneration = useRef(0), exportLock = useRef(false), mounted = useRef(true);
+  const mainLoading = useRef(!initialData), backgroundBusy = useRef(false), backgroundToken = useRef(refreshToken), latestToken = useRef(refreshToken), dataRef = useRef(data);
   const loadRef = useRef(load), root = useRef<HTMLElement>(null);
-  loadRef.current = load;
+  loadRef.current = load; latestToken.current = refreshToken; dataRef.current = data;
 
   const closeDetail = () => { detailGeneration.current++; setPerson(null); setDetail(null); setDetailError(''); setDetailLoading(false); };
   const revokeView = () => {
-    generation.current++; closeDetail(); setData(null); setLoading(false); setExportResult(null);
+    generation.current++; closeDetail(); mainLoading.current = false; setData(null); setLoading(false); setExportResult(null); setBackgroundError('');
     setError('当前授权无法查看此窗口统计，请刷新授权后重试。');
   };
   useEffect(() => {
     let disposed = false;
     const current = ++generation.current;
-    setLoading(true); setError('');
+    const tokenAtStart = latestToken.current;
+    mainLoading.current = true; setLoading(true); setError(''); setBackgroundError('');
     void Promise.resolve().then(() => disposed || current !== generation.current ? null : loadRef.current(filters)).then(result => {
-      if (result && !disposed && current === generation.current) { setData(result); setError(''); }
+      if (result && !disposed && current === generation.current) { setData(result); setError(''); backgroundToken.current = tokenAtStart; }
     }).catch(cause => {
       if (disposed || current !== generation.current) return;
       if (isWindowWorkloadAccessError(cause)) revokeView();
       else setError('本地办件统计暂时无法读取，请重试。');
-    }).finally(() => { if (!disposed && current === generation.current) setLoading(false); });
+    }).finally(() => { if (!disposed && current === generation.current) { mainLoading.current = false; setLoading(false); } });
     return () => { disposed = true; };
   }, [filters, revision]);
+  useEffect(() => {
+    if (refreshToken === undefined || backgroundToken.current === refreshToken || !dataRef.current || loading || mainLoading.current || backgroundBusy.current) return;
+    const current = generation.current, tokenAtStart = refreshToken, savedFilters = { ...dataRef.current.filters };
+    backgroundBusy.current = true; setRefreshing(true);
+    void Promise.resolve().then(() => loadRef.current(savedFilters)).then(result => {
+      if (mounted.current && current === generation.current) { setData(result); setBackgroundError(''); }
+    }).catch(cause => {
+      if (!mounted.current || current !== generation.current) return;
+      if (isWindowWorkloadAccessError(cause)) revokeView();
+      else setBackgroundError('本地统计自动刷新暂未完成，当前保留上次结果。');
+    }).finally(() => {
+      backgroundBusy.current = false;
+      if (current === generation.current) backgroundToken.current = tokenAtStart;
+      if (mounted.current) { setRefreshing(false); setBackgroundRevision(value => value + 1); }
+    });
+  }, [refreshToken, loading, backgroundRevision]);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current++; detailGeneration.current++; }; }, []);
   useEffect(() => {
     const changed = () => setFullscreen(document.fullscreenElement === root.current);
@@ -131,7 +154,7 @@ export function WindowWorkloadPage({ load, onExport, onOpenExport, onFullscreen,
   const selectedDistribution = (distribution === 'stages' ? [...(stages ?? [])] : (data?.matters ?? []).map(matter => ({ key: matter.key, name: matter.name, eventCount: matter.eventCount })))
     .sort((left, right) => right.eventCount - left.eventCount || left.name.localeCompare(right.name, 'zh-CN'));
   const hasEvidence = summary?.eventCount !== null && summary?.eventCount !== undefined;
-  return <section ref={root} className="window-workload" aria-label="窗口人员办件看板" aria-busy={loading}>
+  return <section ref={root} className="window-workload" aria-label="窗口人员办件看板" aria-busy={loading || refreshing}>
     <header className="ww-header"><div><span className="ww-eyebrow">本机业务统计</span><h1>窗口人员办件看板</h1><p>广东人社 · 街道办与深圳一体化统一统计</p></div>
       <div className="ww-actions"><button type="button" className="secondary" onClick={refresh} disabled={loading}><AppIcon name="refresh" size={17} />{loading ? '刷新中…' : '刷新统计'}</button>
         <button type="button" className="secondary" onClick={() => void toggleFullscreen()}><AppIcon name="dashboard" size={17} />{fullscreen ? '退出全屏' : '全屏展示'}</button>
@@ -149,6 +172,8 @@ export function WindowWorkloadPage({ load, onExport, onOpenExport, onFullscreen,
     {error && <p className="ww-notice error" role="alert">{error}{data && <span>当前保留上次读取成功的统计。</span>}<button type="button" className="link-button" disabled={loading} onClick={refresh}>重新读取</button></p>}
     {actionError && <p className="ww-notice error" role="alert">{actionError}</p>}
     {exportResult && <p className="ww-notice success" role="status">报表已导出{exportResult.caseCount !== undefined ? `，共 ${number(exportResult.caseCount)} 个办件` : ''}{exportResult.eventCount !== undefined ? `、${number(exportResult.eventCount)} 条办理记录` : ''}。{onOpenExport && <button type="button" className="link-button" onClick={() => { void onOpenExport(exportResult.path).catch(() => { if (mounted.current) setActionError('导出目录暂时无法打开，请重试。'); }); }}>打开导出目录</button>}</p>}
+    <WindowAutoReturnStatus states={autoReturnStates} />
+    {backgroundError && <p className="ww-review-note" role="status">{backgroundError}</p>}
     {data && <div className="ww-context"><span>统计期间 <b>{data.filters.startDate} 至 {data.filters.endDate}</b></span><span>最近完成回流 <b>{stamp(data.coverage.lastSuccessAt)}</b></span><span>{data.coverage.state === 'not-synced' ? '等待首次回流' : data.coverage.state === 'local-only' ? '仅本机历史资料' : data.coverage.state === 'partial' ? '部分事项或采集区间仍有空缺' : '已读取本机采集结果'}</span></div>}
     <div className="ww-kpis" aria-label="窗口办件概览">{[
       ['涉及办件数', summary?.caseCount, '件', '同一办件在所选范围内计一次'],
@@ -171,7 +196,7 @@ export function WindowWorkloadPage({ load, onExport, onOpenExport, onFullscreen,
         <section className="ww-panel ww-distribution"><div className="ww-panel-title"><div><span>业务构成</span><h2>{distribution === 'matters' ? '事项分布' : '办理环节分布'}</h2></div></div>
           {stages && <div className="ww-segmented" role="group" aria-label="分布统计类型"><button type="button" aria-pressed={distribution === 'matters'} onClick={() => setDistribution('matters')}>事项</button><button type="button" aria-pressed={distribution === 'stages'} onClick={() => setDistribution('stages')}>环节</button></div>}
           {selectedDistribution.some(item => item.eventCount > 0) ? <ul className="ww-distribution-bars">{selectedDistribution.filter(item => item.eventCount > 0).slice(0, 8).map(item => <li key={item.key}><div><span title={item.name}>{item.name}</span><b>{number(item.eventCount)}</b></div><i style={width(item.eventCount, Math.max(...selectedDistribution.map(value => value.eventCount), 1))}><b /></i></li>)}</ul> : <Empty hasEvidence={hasEvidence} />}</section></div>
-      <WindowWorkloadPeopleTable people={data.people} hasEvidence={hasEvidence} onOpenPerson={item => void openPerson(item)} />
+      <WindowWorkloadPeopleTable people={data.people} resetKey={JSON.stringify(data.filters) + '/' + revision} hasEvidence={hasEvidence} onOpenPerson={item => void openPerson(item)} />
       <section className="ww-coverage" aria-label="采集与统计范围"><p><AppIcon name="database" size={17} /><span>仅统计已回流办件。采集日期与办理日期分别保留，较早申请的办件需先回流到本机，才能纳入本期办理量。</span></p>
         <div><span>办理记录待补齐 <b>{number(data.coverage.incompleteCaseCount)}</b> 件</span><span>缺少人员 <b>{number(data.coverage.missingPersonCount)}</b> 条</span><span>缺少实际办理时间 <b>{number(data.coverage.missingTimeCount)}</b> 条</span><span>申请节点 <b>{number(data.coverage.applicationRecordCount ?? 0)}</b> 条</span><span>自动节点 <b>{number(data.coverage.automaticRecordCount)}</b> 条</span>{data.coverage.invalidCaseCount > 0 && <span>办件编号待核对 <b>{number(data.coverage.invalidCaseCount)}</b> 条</span>}{data.coverage.conflictingRecordCount > 0 && <span>记录内容待核对 <b>{number(data.coverage.conflictingRecordCount)}</b> 条</span>}</div>
         <p className="ww-quality-note">上述记录质量为已选事项的全部本地资料；申请节点、自动节点及身份待核对记录不计入工作人员统计。</p>
@@ -198,13 +223,14 @@ export function windowWorkloadPeoplePage(people: WindowWorkloadData['people'], p
     start: filtered.length ? start + 1 : 0, end: Math.min(start + size, filtered.length) };
 }
 
-export function WindowWorkloadPeopleTable({ people, hasEvidence, onOpenPerson }: {
-  people: WindowWorkloadData['people']; hasEvidence: boolean; onOpenPerson(person: WindowWorkloadData['people'][number]): void;
+export function WindowWorkloadPeopleTable({ people, hasEvidence, onOpenPerson, resetKey }: {
+  people: WindowWorkloadData['people']; hasEvidence: boolean; onOpenPerson(person: WindowWorkloadData['people'][number]): void; resetKey?: string;
 }) {
   const [page, setPage] = useState(1), [pageSize, setPageSize] = useState(20), [search, setSearch] = useState('');
-  const [source, setSource] = useState(people);
-  useEffect(() => { setPage(1); setSource(people); }, [people]);
-  const result = useMemo(() => windowWorkloadPeoplePage(people, source === people ? page : 1, pageSize, search), [people, source, page, pageSize, search]);
+  const resetScope = resetKey ?? people;
+  const [source, setSource] = useState(resetScope);
+  useEffect(() => { setPage(1); setSource(resetScope); }, [resetScope]);
+  const result = useMemo(() => windowWorkloadPeoplePage(people, source === resetScope ? page : 1, pageSize, search), [people, source, resetScope, page, pageSize, search]);
   return <section className="ww-panel ww-people"><div className="ww-panel-title"><div><span>可核对的业务明细</span><h2>人员汇总</h2></div><small>{number(people.length)} 人 · 点击查看办件和办理过程</small></div>
     <div className="ww-people-toolbar"><label><AppIcon name="search" size={17} /><input type="search" aria-label="搜索人员姓名或机构" placeholder="搜索姓名或机构" value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} /></label><span>此处搜索和翻页仅影响人员表，概览、排行与导出仍按全部筛选结果统计。</span></div>
     <div className="ww-table-scroll" role="region" tabIndex={0} aria-label="窗口人员汇总"><table><thead><tr><th>办理人员</th><th>所属机构</th><th>来源系统</th><th>涉及办件</th><th>办理次数</th><th>受理次数</th><th>审核审批</th><th>最近办理</th><th>明细</th></tr></thead><tbody>{result.rows.map(item => <tr key={item.key}><th scope="row">{item.name}</th><td>{item.organization || '—'}</td><td>{item.systemName}</td><td>{number(item.caseCount)}</td><td>{number(item.eventCount)}</td><td>{number(item.acceptanceCount)}</td><td>{number(item.reviewCount)}</td><td>{item.lastHandledAt || '—'}</td><td><button type="button" className="link-button" onClick={() => onOpenPerson(item)}>查看办件</button></td></tr>)}{!result.rows.length && <tr><td colSpan={9}>{search ? <p className="ww-empty">没有匹配的人员，请调整姓名或机构关键词。</p> : <Empty hasEvidence={hasEvidence} />}</td></tr>}</tbody></table></div>

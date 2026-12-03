@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ BrowserWindow: class {}, session: {}, safeStorage: {} }));
 import { AppRuntime } from './runtime';
 import { createGuangdongHrssPlugin } from '../plugins/guangdong-hrss';
+import { HandlingCacheStore } from './query-handling-cache';
 import { NodeSqliteDriver } from '../core/storage/database';
 import { SqliteLocalRepository } from '../core/storage/sqlite-repository';
 import { SqlitePlatformStore } from '../core/storage/platform-store';
@@ -48,6 +49,19 @@ describe('HRSS complete-list transaction and aggregate boundary', () => {
       status: 'running', progress: { current: 0 }, createdAt: Date.now() });
     return { taskId, signal, report: onProgress ?? vi.fn() };
   };
+
+  it('injects account-bound history storage, commits it with records, and emits local refresh notifications', async () => {
+    const cache = new HandlingCacheStore(database); await cache.initialize(); Object.assign(runtime, { handlingCacheStore: cache });
+    const plugin = runtime.plugins.get(systemId)!; runtime.plugins.unregister(systemId);
+    runtime.plugins.register({ ...plugin, sessionRecovery: { ...plugin.sessionRecovery!, handlingCacheScope: () => 'a'.repeat(64) } });
+    rows = [{ ...rows[0], handlingCacheVersion: 1, handlingCacheFingerprint: 'source-evidence', handlingRecordStatus: 'collected', handlingRecordCount: 0, handlingRecords: [] }];
+    const seen: unknown[] = [], notify = vi.fn(), unsubscribe = runtime.onRecordsChanged(notify);
+    query.mockImplementation(async context => { seen.push(await context.handlingCache.load(rows[0].recordKey)); return { rows, total: 1, page: 1, pageSize: 200 }; });
+    await execute(); await execute(); unsubscribe();
+    expect(seen[0]).toBeNull(); expect(seen[1]).toMatchObject({ handlingRecordStatus: 'collected', handlingCacheFingerprint: 'source-evidence' });
+    expect(notify.mock.calls).toEqual([[{ systemId, matterId }], [{ systemId, matterId }]]);
+    const tasks = runtime.tasks.list(); expect(tasks).toHaveLength(2); expect(tasks.every(task => task.progress.recordCount === 1)).toBe(true);
+  });
 
   it('queues overlapping HRSS returns until the preceding query and commit both finish', async () => {
     const queryEntered = deferred<void>(), releaseQuery = deferred<void>(), commitEntered = deferred<void>(), releaseCommit = deferred<void>(), waiting = deferred<void>();

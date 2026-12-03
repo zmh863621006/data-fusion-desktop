@@ -47,6 +47,11 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
     if (owner && !owner.isDestroyed() && owner.webContents.id === getTrustedWebContentsId()) {
       owner.webContents.send(IPC_CHANNELS.recordsChanged, scope);
     }
+    const workloadId = options.windowWorkload?.contentsId();
+    if (workloadId !== undefined) {
+      const dashboard = BrowserWindow.getAllWindows().find(window => !window.isDestroyed() && window.webContents.id === workloadId);
+      dashboard?.webContents.send(IPC_CHANNELS.recordsChanged, scope);
+    }
   });
   const confirmExportWarnings: ConfirmExport = async (validation, format) => {
     const owner = options.exportOwner?.();
@@ -59,6 +64,7 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
     IPC_CHANNELS.rentalIntakeState, IPC_CHANNELS.rentalIntakeDetail,
     IPC_CHANNELS.oneWindowRecords, IPC_CHANNELS.returnUploadState, IPC_CHANNELS.returnBatchGet,
     IPC_CHANNELS.hrssDashboardGet, IPC_CHANNELS.windowWorkloadGet, IPC_CHANNELS.windowWorkloadOpen, IPC_CHANNELS.windowWorkloadExport, IPC_CHANNELS.tasksList, IPC_CHANNELS.tasksPage,
+    IPC_CHANNELS.windowAutoReturnState, IPC_CHANNELS.windowAutoReturnSave,
     IPC_CHANNELS.recordVersions, IPC_CHANNELS.settingsGet, IPC_CHANNELS.auditList,
     IPC_CHANNELS.healthToolState, IPC_CHANNELS.practitionerNumbersGet,
     IPC_CHANNELS.housingBindingImport, IPC_CHANNELS.housingBindingCreate, IPC_CHANNELS.housingBindingRetry,
@@ -223,6 +229,17 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
   };
   handle(IPC_CHANNELS.windowWorkloadGet, async (event, filters: unknown) => {
     trustedWorkload(event); return appRuntime.windowWorkload(filters);
+  });
+  handle(IPC_CHANNELS.windowAutoReturnState, async (event, systemId: unknown) => {
+    trustedWorkload(event);
+    const id = parseIdentifier(systemId, '系统标识');
+    if (event.sender.id !== getTrustedWebContentsId()) assertFeatureLicensed(await appRuntime.requireLicense(id), 'window-workload');
+    const state = await appRuntime.windowAutoReturn().state(id);
+    if (event.sender.id !== getTrustedWebContentsId()) assertFeatureLicensed(await appRuntime.requireLicense(id), 'window-workload');
+    return state;
+  });
+  handle(IPC_CHANNELS.windowAutoReturnSave, async (event, systemId: unknown, enabled: unknown) => {
+    trusted(event); return appRuntime.windowAutoReturn().save(systemId, enabled);
   });
   handle(IPC_CHANNELS.windowWorkloadOpen, async event => {
     trusted(event); await appRuntime.windowWorkload();
@@ -516,15 +533,18 @@ export function registerIpcHandlers(getTrustedWebContentsId: () => number | unde
     const grant = await appRuntime.currentGrant();
     if (!grant) return [];
     return Promise.all(
-      appRuntime.plugins.list().filter((plugin) => grant.allowedSystems.includes(plugin.id)).map(async (plugin) => ({
-        id: plugin.id,
-        name: plugin.name,
-        version: plugin.version,
-        description: plugin.description,
-        workspaceMode: plugin.workspaceMode ?? 'standard',
-        supportsCredentialConfiguration: Boolean(plugin.supportsCredentialConfiguration),
-        session: await plugin.getSessionState(),
-      })),
+      appRuntime.plugins.list().filter((plugin) => grant.allowedSystems.includes(plugin.id)).map(async (plugin) => {
+        const session = await plugin.getSessionState(); appRuntime.resumeReturnQueue?.(session);
+        return {
+          id: plugin.id,
+          name: plugin.name,
+          version: plugin.version,
+          description: plugin.description,
+          workspaceMode: plugin.workspaceMode ?? 'standard',
+          supportsCredentialConfiguration: Boolean(plugin.supportsCredentialConfiguration),
+          session,
+        };
+      }),
     );
   });
 

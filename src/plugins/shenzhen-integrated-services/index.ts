@@ -51,6 +51,7 @@ export function createShenzhenIntegratedPlugin(options: ShenzhenClientOptions = 
       },
     },
     sessionRecovery: {
+      handlingCacheScope: () => client.handlingCacheScope(),
       apiCredentials: () => client.apiCredentials(), snapshot: () => client.snapshot(), restore: value => client.restore(value),
       validate: signal => client.validateSession(signal, true), homeUrl: () => SHENZHEN_HOME_URL,
     },

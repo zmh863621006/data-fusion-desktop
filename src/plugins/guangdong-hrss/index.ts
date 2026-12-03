@@ -42,7 +42,7 @@ export function createGuangdongHrssPlugin(options:HrssClientOptions={}):Business
       onLoginPageChange:visible=>{if(visible){portalSeen=false;void bootstrap.cancel();}client.setLoginVisible(visible);},
       onNavigate:url=>{try{const page=new URL(url);if(page.origin===HRSS_ORIGIN&&page.pathname==='/portal/template/system.html')portalSeen=true;}catch{/* Ignore malformed navigation. */}bootstrap.onNavigate(url);},cancelBackgroundWork:()=>bootstrap.cancel(),
     },
-    sessionRecovery:{snapshot:()=>client.exportSession(),restore:value=>client.restoreSession(value),validate:signal=>client.validateSession(signal),homeUrl:()=>HRSS_HOME_URL},
+    sessionRecovery:{handlingCacheScope:()=>client.handlingCacheScope(),snapshot:()=>client.exportSession(),restore:value=>client.restoreSession(value),validate:signal=>client.validateSession(signal),homeUrl:()=>HRSS_HOME_URL},
     matters:[...HRSS_MATTER_DEFINITIONS.map<BusinessMatter>(definition=>({
       id:definition.id,name:definition.name,departmentId:definition.departmentId,departmentName:definition.departmentName,departmentOrder:definition.departmentOrder,matterOrder:definition.matterOrder,
       description:definition.queryAvailable===false?'回流办件及办理记录，用于窗口人员办件统计。':hasHrssHandlingRecords(HRSS_SYSTEM_ID,definition.id)?'按申请日期查询并保留全部办件；待受理暂无办理记录，其他办件采集全部办理记录。':'提取原站列表字段；缺失字段保留为空。',executionMode:'one-click-return' as const,

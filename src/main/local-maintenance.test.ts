@@ -50,6 +50,7 @@ describe('local business maintenance in an isolated profile',()=>{
     await f.db.run('INSERT INTO one_window_batches VALUES(?,?,?,?,?,?)',[id,'原始批次.xlsx',file,sha(payload),2,'failed']);
     await f.db.run('INSERT INTO one_window_batches VALUES(?,?,?,?,?,?)',[randomUUID(),'lost.xlsx',join(f.exports,'lost.xlsx'),'a'.repeat(64),1,'failed']);
     await f.db.run('INSERT INTO one_window_schedules VALUES(?,?,?)',['matter',JSON.stringify({enabled:true,loginAutoRun:true}),123]);
+    await f.db.exec("CREATE TABLE window_auto_return_plans(system_id TEXT PRIMARY KEY,enabled INTEGER,last_batch_id TEXT,last_error TEXT); INSERT INTO window_auto_return_plans VALUES('guangdong-hrss',1,'old-batch','old-error');");
     const snapshot=(await f.service.backup()).backups[0],archive=join(f.root,'transfer.dfbackup');await f.service.exportBackup(snapshot.id,archive);
     const preview=await f.service.previewRestore(archive);expect(preview).toMatchObject({records:1,exports:1,version:'1.1.22'});
     await f.db.run("UPDATE local_records SET data_json='{}'");await f.service.stageRestore(preview.id);await f.close();
@@ -61,6 +62,7 @@ describe('local business maintenance in an isolated profile',()=>{
     const restored=rows.find(r=>r.file_path)!.file_path;expect(await readFile(restored)).toEqual(payload);expect(restored).toContain('恢复-');
     const schedule=await db.get<{schedule_json:string;next_run_at:null}>('SELECT * FROM one_window_schedules');
     expect(JSON.parse(schedule!.schedule_json)).toMatchObject({enabled:false,loginAutoRun:false});expect(schedule!.next_run_at).toBeNull();
+    expect(await db.get('SELECT enabled,last_batch_id,last_error FROM window_auto_return_plans')).toEqual({enabled:0,last_batch_id:null,last_error:null});
     expect(await readFile(join(f.root,'license.json'),'utf8')).toBe('local-identity');expect(await applyPendingLocalRestore(f.root,f.exports)).toBe(false);
     const old=new NodeSqliteDriver(join(f.root,'maintenance','before-restore-'+preview.id+'.sqlite'));open.add(old);
     expect(await old.get('SELECT data_json FROM local_records')).toEqual({data_json:'{}'});

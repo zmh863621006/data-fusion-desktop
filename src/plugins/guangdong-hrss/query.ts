@@ -12,6 +12,8 @@ import { enrichHrssEmploymentRecord, type HrssEmploymentHandlingClient } from '.
 import { buildTrainingListParameters, enrichTrainingRecord, projectTrainingListRecord } from './training';
 import { isExhaustedHrssTimeout } from './request-gate';
 import { hrssSubsidyBusinessId } from '../../core/hrss/subsidy-identity';
+import { markHandlingCache, readCachedHandling } from '../../core/query/handling-cache';
+import { hrssHandlingCacheFingerprint } from './handling-cache';
 
 const PAGE_SIZE=200;
 const MAX_ROWS=200_000;
@@ -101,7 +103,7 @@ export async function queryHrssLedger(client:HrssQueryClient,definition:HrssMatt
   const terminal=(error:unknown)=>{
     checkCancelled(context.signal);
     if(error instanceof AppError&&(['TASK_CANCELLED','SESSION_EXPIRED','SYSTEM_LOGIN_REQUIRED','QUERY_INVALID','REMOTE_RATE_LIMITED','LICENSE_INVALID','LICENSE_EXPIRED'].includes(error.code)
-      || ['HRSS_SESSION_CHANGED','QUERY_CHECKPOINT_SESSION_CHANGED','HRSS_ACCESS_DENIED'].includes(String(error.details?.reason))
+      || ['HRSS_SESSION_CHANGED','QUERY_CHECKPOINT_SESSION_CHANGED','QUERY_HANDLING_CACHE_SESSION_CHANGED','HRSS_ACCESS_DENIED'].includes(String(error.details?.reason))
       || [401,403,429].includes(Number(error.details?.httpStatus))
       || /\bHTTP\s+(?:401|403|429)\b/.test(error.message)))throw error;
   };
@@ -167,10 +169,25 @@ export async function queryHrssLedger(client:HrssQueryClient,definition:HrssMatt
     }
     if(hasHandling){
       try{
-        const handling=isTraining&&trainingSession?await enrichTrainingRecord(trainingClient,source,raw,trainingSession,context.signal)
-          :isEmployment?await enrichHrssEmploymentRecord(employmentClient,raw,context.signal)
-          :await enrichHrssStreetRecord(historyClient,raw,busType!,context.signal);
-        Object.assign(row,handling);
+        if(isTraining&&source.id==='training-progress'&&context.handlingCache?.invalidate){
+          // Progress and completed grids use different ledger keys for the same CDB041.
+          // Seeing it reopened must invalidate its former completed-grid cache as well.
+          const completedSource=definition.sources.find(item=>item.id==='training-completed');
+          if(completedSource){
+            const completedKey=String(projectHrssListRecord(definition,completedSource,row).recordKey);
+            await context.handlingCache.invalidate(completedKey);checkCancelled(context.signal);
+          }
+        }
+        const fingerprint=hrssHandlingCacheFingerprint(definition,source,raw,row);
+        const cached=await readCachedHandling(row,fingerprint,context.handlingCache,context.signal,previous);
+        if(cached)row=cached;
+        else{
+          const handling=isTraining&&trainingSession?await enrichTrainingRecord(trainingClient,source,raw,trainingSession,context.signal)
+            :isEmployment?await enrichHrssEmploymentRecord(employmentClient,raw,context.signal)
+            :await enrichHrssStreetRecord(historyClient,raw,busType!,context.signal);
+          Object.assign(row,handling);
+          markHandlingCache(row,fingerprint);
+        }
       }catch(error){
         terminal(error);
         if(error!==limitError&&error instanceof AppError&&error.code==='REMOTE_TIMEOUT'&&!isExhaustedHrssTimeout(error))throw error;

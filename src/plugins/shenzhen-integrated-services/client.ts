@@ -1,4 +1,5 @@
 import { session } from 'electron';
+import { createHash } from 'node:crypto';
 import { AppError } from '../../core/errors/app-error';
 import { SHENZHEN_HOME_URL, SHENZHEN_ORIGIN, SHENZHEN_PARTITION, SHENZHEN_SYSTEM_NAME } from './catalog';
 
@@ -61,6 +62,8 @@ interface Validation {
 /** Main-process-only, read-only transport. All source requests share one serial queue. */
 export class ShenzhenIntegratedClient {
   private token = '';
+  private verifiedAccountScope: string | null = null;
+  handlingCacheScope(): string | null { return this.apiCredentials().status === 'present' ? this.verifiedAccountScope : null; }
   private revision = 0;
   private rejected = false;
   private loginVisible = false;
@@ -90,6 +93,7 @@ export class ShenzhenIntegratedClient {
     this.token = value;
     this.rejected = false;
     this.validated = undefined;
+    this.verifiedAccountScope = null;
     this.storage = { 'access-token': value };
   }
 
@@ -140,6 +144,7 @@ export class ShenzhenIntegratedClient {
     this.token = '';
     this.rejected = false;
     this.validated = undefined;
+    this.verifiedAccountScope = null;
     this.storage = {};
   }
 
@@ -152,6 +157,7 @@ export class ShenzhenIntegratedClient {
     this.rejected = true;
     this.revision++;
     this.validated = undefined;
+    this.verifiedAccountScope = null;
     throw expired();
   }
 
@@ -222,6 +228,7 @@ export class ShenzhenIntegratedClient {
           if (signal?.aborted) throw cancelled();
           this.assertCurrent(revision);
           this.validated = undefined;
+          this.verifiedAccountScope = null;
           if (timedOut || timeoutFailure(error)) {
             if (attempt < MAX_ATTEMPTS) continue;
             throw new AppError('REMOTE_TIMEOUT', '深圳一体化请求尝试5次仍超时，请稍后重试', { attempts: MAX_ATTEMPTS, retryable: false });
@@ -254,6 +261,7 @@ export class ShenzhenIntegratedClient {
         this.assertCurrent(revision);
         if (!object(reply) || !text(reply.userId) || text(reply.userId).length > 256) throw failed('深圳一体化未返回有效的登录用户信息');
         const value = { displayName: `${SHENZHEN_SYSTEM_NAME}会话` };
+        this.verifiedAccountScope = createHash('sha256').update(JSON.stringify(['shenzhen-account-v1',reply.userId])).digest('hex');
         this.validated = { revision, at: this.now(), value };
         return value;
       })().catch(error => {

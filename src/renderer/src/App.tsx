@@ -27,6 +27,7 @@ import { HrssLedgerPage, type HrssListColumn } from './HrssLedgerPage';
 import { BatchPageOptions, selectBatchOption, useCompletedBatches } from './useCompletedBatches';
 import { HrssDashboardWindowPage } from './HrssDashboardWindowPage';
 import { WindowWorkloadEntry } from './WindowWorkloadEntry';
+import { WindowAutoReturnPanel } from './WindowAutoReturn';
 import { HrssDateNotice } from './HrssDateNotice';
 import { hrssTaskDateLabel } from '../../core/hrss/date-filters';
 import { GOVERNMENT_EXPORT_LABELS, permitExportTargets, supportsCollectionExport, supportsGovernmentExport, type GovernmentExportTarget } from '../../core/export/government-target';
@@ -694,6 +695,7 @@ function Workspace({ license, onLicenseChanged }: { license: LicenseStatus; onLi
           </div>
         </header>
 
+        {['guangdong-hrss', 'shenzhen-integrated-services'].includes(selectedSystemId) && <WindowAutoReturnPanel key={selectedSystemId + '/' + scope} systemId={selectedSystemId} sessionStatus={selectedSystem?.session.status} />}
         {showPractitionerNumbers && numberMatters.length > 0 && <PractitionerNumberPanel key={numberMatters.join('/')} allowedMatters={numberMatters} onClose={() => setShowPractitionerNumbers(false)} />}
         {showSystemCredentials && selectedSystem?.supportsCredentialConfiguration && <SystemCredentialPanel key={selectedSystemId} systemId={selectedSystemId} systemName={selectedSystem?.name ?? '当前业务系统'} onClose={() => setShowSystemCredentials(false)} onLogin={() => { setShowSystemCredentials(false); void login(); }} />}
         {showBatchReturn && selectedSystem && selectedMatter && <BatchReturnPanel key={`${selectedSystemId}/${scope}`}
