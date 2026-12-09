@@ -3,10 +3,42 @@ import { applyEnterpriseResult, enterpriseInput, EnterpriseEnrichmentService, me
 import { applyFixedDrainagePermitContent, NEW_DRAINAGE_PERMIT_CONTENT, NEW_DRAINAGE_PERMIT_MATTER } from '../../plugins/government-info/field-rules';
 
 const code = '91440300123456789Q';
+const otherCode = '91440300987654321R';
 const result: EnterpriseResult = { requestId: 'request', status: 'success', reason: '', enterprise: {
   id:'enterprise',name:'标准公司',creditCode:code,legalPerson:'测试法人',source:'aliyun-code',updatedAt:10,
 } };
 describe('enterprise enrichment',()=>{
+  it('uses a server-confirmed exact name match to replace a conflicting source code and fill the legal person with original evidence', () => {
+    const row={qymc:'标准公司',xkXdrMc:'标准公司',xkXdrLb:'法人及非法人组织',xydm:otherCode,xkXdrShxym:otherCode,cardNumber:otherCode};
+    const input=enterpriseInput('government-info',row)!;
+    const named:EnterpriseResult={...result,matchBasis:'name'};
+    const next=applyEnterpriseResult('government-info',row,input,named);
+    expect(next).toMatchObject({xydm:code,xkXdrShxym:code,frdb:'测试法人',xkFrdb:'测试法人',cardNumber:otherCode,enterpriseEnrichment:{status:'success',matchBasis:'name',input,before:{xydm:otherCode,xkXdrShxym:otherCode},applied:{xydm:code,xkXdrShxym:code}}});
+    expect(applyEnterpriseResult('government-info',next,input,named)).toEqual(next);
+    expect(mergeEnterpriseRecord('government-info',row,next)).toMatchObject({xydm:code,xkXdrShxym:code,frdb:'测试法人',enterpriseEnrichment:{matchBasis:'name',status:'success'}});
+  });
+  it('does not bypass code protection for old responses, code matches, fuzzy names, invalid codes or oversize source-code identity', () => {
+    const row={xkXdrMc:'标准公司',xkXdrLb:'法人及非法人组织',xkXdrShxym:otherCode};
+    const input=enterpriseInput('online-car-permit',row)!;
+    for(const value of [result,{...result,matchBasis:'code' as const},{...result,matchBasis:'name' as const,enterprise:{...result.enterprise!,name:'另一个公司'}},{...result,matchBasis:'name' as const,enterprise:{...result.enterprise!,creditCode:'123'}}]){
+      expect(applyEnterpriseResult('online-car-permit',row,input,value)).toMatchObject({xkXdrShxym:otherCode,enterpriseEnrichment:{status:'review'}});
+    }
+    expect(applyEnterpriseResult('oversize-transport',row,input,{...result,matchBasis:'name'})).toMatchObject({xkXdrShxym:otherCode,enterpriseEnrichment:{status:'review'}});
+  });
+  it('preserves later manual code changes during name-match enrichment and source reruns', () => {
+    const row={qymc:'标准公司',xkXdrMc:'标准公司',xkXdrLb:'法人及非法人组织',xydm:otherCode,xkXdrShxym:otherCode};
+    const input=enterpriseInput('government-info',row)!;
+    const named:EnterpriseResult={...result,matchBasis:'name',status:'partial',enterprise:{...result.enterprise!,legalPerson:''}};
+    const first=applyEnterpriseResult('government-info',row,input,named);
+    const edited={...first,xydm:otherCode,xkXdrShxym:otherCode};
+    expect(applyEnterpriseResult('government-info',edited,enterpriseInput('government-info',edited)!,{...result,matchBasis:'name'})).toMatchObject({xydm:otherCode,xkXdrShxym:otherCode,enterpriseEnrichment:{status:'review'}});
+    expect(mergeEnterpriseRecord('government-info',row,edited)).toMatchObject({xydm:otherCode,xkXdrShxym:otherCode,enterpriseEnrichment:{status:'review'}});
+  });
+  it('keeps an identity edited while the name lookup was in flight', () => {
+    const original={qymc:'标准公司',xydm:otherCode};const input=enterpriseInput('government-info',original)!;
+    const edited={...original,qymc:'用户修改后的企业'};
+    expect(applyEnterpriseResult('government-info',edited,input,{...result,matchBasis:'name'})).toMatchObject({...edited,enterpriseEnrichment:{status:'review'}});
+  });
   it('does not extend a backend cooldown when rows keep arriving and retries after the original deadline', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(100_000);
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});

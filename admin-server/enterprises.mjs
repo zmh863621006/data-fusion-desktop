@@ -84,17 +84,19 @@ export function createEnterpriseStore(db, { provider, configured = false, audit,
     db.prepare('UPDATE enterprise_requests SET status=?,reason=? WHERE id=?').run(status, reason, id);
     history(id, actor, source, before, get(id));
   }
-  function link(id, value, source, actor) {
+  function link(id, value, source, actor, matchedBy = 'code') {
     const request = get(id);
-    if (request.credit_code && validCreditCode(value.credit_code) && request.credit_code !== value.credit_code) {
+    const codeDiffers = request.credit_code && validCreditCode(value.credit_code) && request.credit_code !== value.credit_code;
+    if (codeDiffers && matchedBy !== 'name') {
       mark(id, 'review', '企业名称匹配，但信用代码冲突，需人工核对', source, actor); return;
     }
     const status = value.legal_person && validCreditCode(value.credit_code) ? 'success' : 'partial';
-    if (request.enterprise_id === value.id && request.status === status && (!request.reason || source.startsWith('cache'))) return;
-    db.prepare("UPDATE enterprise_requests SET enterprise_id=?,status=?,reason='' WHERE id=?").run(value.id, status, id);
-    history(id, actor, source, request, { ...get(id), enterprise: value });
+    const reason = codeDiffers ? '按企业名称匹配，原始信用代码与标准资料不同，原始值已留档' : '';
+    if (request.enterprise_id === value.id && request.status === status && request.reason === reason) return;
+    db.prepare('UPDATE enterprise_requests SET enterprise_id=?,status=?,reason=? WHERE id=?').run(value.id, status, reason, id);
+    history(id, actor, source, request, { ...get(id), enterprise: value, matchedBy });
   }
-  function cached(request, actor = 'client', strategy = 'name-first') {
+  function cached(request, actor = 'client', strategy = 'name-first', allowCodeFallback = true) {
     // A verified code from the oversize source is stronger evidence than a possibly stale name/alias.
     // Do not inspect names at all here: identical names can legitimately refer to different companies.
     if (strategy === 'code-first' && validCreditCode(request.credit_code)) {
@@ -105,12 +107,20 @@ export function createEnterpriseStore(db, { provider, configured = false, audit,
     const matches = db.prepare(`SELECT DISTINCT e.* FROM enterprises e WHERE e.name=? OR e.id IN
       (SELECT enterprise_id FROM enterprise_requests WHERE name=? AND status IN ('success','partial'))`).all(request.name, request.name);
     if (matches.length > 1) { mark(request.id, 'review', '名称对应多个企业，请人工核对', 'cache', actor); return true; }
-    if (matches.length === 1) { link(request.id, matches[0], 'cache', actor); return true; }
-    if (request.credit_code) {
+    if (matches.length === 1) { link(request.id, matches[0], 'cache', actor, 'name'); return true; }
+    if (request.credit_code && allowCodeFallback) {
       const byCode = db.prepare('SELECT * FROM enterprises WHERE credit_code=?').get(request.credit_code);
       if (byCode) { link(request.id, byCode, 'cache-code', actor); return true; }
     }
     return false;
+  }
+  const oldCodeReviewReasons = new Set(['企业名称匹配，但信用代码冲突，需人工核对', '查询返回代码与原始有效信用代码冲突', '原有信用代码与申请证件号不一致，需人工核对']);
+  function recoverNameReview(request, actor) {
+    if (request.status !== 'review' || !oldCodeReviewReasons.has(request.reason)) return;
+    const latest = db.prepare('SELECT source FROM enterprise_history WHERE request_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1').get(request.id);
+    if (latest && !['cache','cache-code','input','aliyun-name','aliyun-code'].includes(latest.source)) return;
+    // Only the old automatic input-code veto is obsolete. Human reviews and ambiguous names remain protected.
+    if (!cached(request, actor, 'name-first', false)) mark(request.id, 'pending', '', 'name-first-policy', actor);
   }
   function register(input, source = 'manual', deferCache = false) {
     const name = clean(input.name), explicitCode = clean(input.creditCode).toUpperCase(), applicantCode = clean(input.applicantCode).toUpperCase();
@@ -119,37 +129,48 @@ export function createEnterpriseStore(db, { provider, configured = false, audit,
     // Never persist or send natural-person identity numbers supplied as an applicant credential.
     const code = validCreditCode(rawCode) ? rawCode : '';
     let row = db.prepare('SELECT * FROM enterprise_requests WHERE name=? AND credit_code=?').get(name, code);
+    const created = !row;
     if (!row) {
       const id = randomUUID();
       db.prepare('INSERT INTO enterprise_requests(id,name,credit_code,source_system,created_at) VALUES(?,?,?,?,?)').run(id, name, code, source, Date.now());
       row = get(id);
     }
-    if (!deferCache && ['pending','not_found','error','partial'].includes(row.status)) cached(row);
+    if (!deferCache) {
+      recoverNameReview(row, 'client');
+      row = get(row.id);
+      if (['pending','not_found','error','partial'].includes(row.status)) cached(row, 'client', 'name-first', !name || !configured || !settings().enabled);
+    }
     if (validCreditCode(explicitCode) && validCreditCode(applicantCode) && explicitCode !== applicantCode && row.status !== 'review') {
-      mark(row.id, 'review', '原有信用代码与申请证件号不一致，需人工核对', 'input', 'client');
+      if (source === 'oversize-transport') mark(row.id, 'review', '原有信用代码与申请证件号不一致，需人工核对', 'input', 'client');
+      else if (created) history(row.id, 'client', 'input-name-first', null, { request: get(row.id), input: { creditCode: explicitCode, applicantCode } });
     }
     return result(row.id);
   }
-  function result(id) {
+  function result(id, strategy = 'name-first') {
     const request = get(id);
     const value = request.enterprise_id && ['success','partial'].includes(request.status) ? entity(request.enterprise_id) : null;
     const configurationReason = !configured ? '后台尚未配置阿里云企业查询，已保留现有字段' : !settings().enabled ? '后台尚未开启企业查询，已保留现有字段' : '';
-    return { requestId: id, status: request.status, reason: request.reason || (['pending','partial'].includes(request.status) ? configurationReason : ''), enterprise: value ? {
+    return { requestId: id, status: request.status, reason: request.reason || (['pending','partial'].includes(request.status) ? configurationReason : ''),
+      ...(value ? { matchBasis: strategy !== 'code-first' && request.name && request.name === value.name ? 'name' : 'code' } : {}), enterprise: value ? {
       id: value.id, name: value.name, creditCode: value.credit_code, legalPerson: value.legal_person,
       source: value.source, updatedAt: value.updated_at, lastVerifiedAt: value.last_verified_at ?? null,
       freshness: !value.last_verified_at ? 'unknown' : now() - value.last_verified_at > 90 * 86400000 ? 'stale' : 'current',
     } : null };
   }
-  function save(id, value, source, actor, manual = false) {
+  function save(id, value, source, actor, manual = false, matchedBy = 'code') {
     const request = get(id);
     if (!request) fail('企业查询记录不存在', 404);
     const name = clean(value.name), code = clean(value.creditCode).toUpperCase(), legalPerson = clean(value.legalPerson);
     if (!name || name.length > 200 || !validCreditCode(code) || legalPerson.length > 100) fail('标准名称、统一信用代码或法人姓名格式无效');
-    if (request.credit_code && request.credit_code !== code) {
+    const nameIdentity = name === request.name && (matchedBy === 'name' || manual);
+    if (request.credit_code && request.credit_code !== code && !nameIdentity) {
       if (manual) fail('与原始有效信用代码冲突，不能直接关联；请核实原始业务记录');
       mark(id, 'review', '查询返回代码与原始有效信用代码冲突', source, actor); return;
     }
     const linked = request.enterprise_id ? entity(request.enterprise_id) : null;
+    if (!manual && nameIdentity && linked && validCreditCode(linked.credit_code) && linked.credit_code !== code) {
+      mark(id, 'review', '名称查询结果与企业库信用代码不一致，请人工核对', source, actor); return;
+    }
     const existing = db.prepare('SELECT * FROM enterprises WHERE credit_code=?').get(code)
       ?? (linked && !validCreditCode(linked.credit_code) ? linked : null);
     if (!manual && existing && (existing.name !== name || (existing.legal_person && legalPerson && existing.legal_person !== legalPerson))) {
@@ -168,11 +189,15 @@ export function createEnterpriseStore(db, { provider, configured = false, audit,
       db.prepare('UPDATE enterprises SET last_verified_at=? WHERE id=?').run(now(), entityId);
       db.prepare("UPDATE enterprise_requests SET proposal_json='',revalidation_status='',revalidation_reason='' WHERE id=?").run(id);
       history(id, actor, source, { request, enterprise: existing ?? null }, { enterprise: entity(entityId) });
-      link(id, entity(entityId), source, actor);
+      link(id, entity(entityId), source, actor, nameIdentity ? 'name' : 'code');
       // Preserve each original name/code while connecting compatible aliases to the same canonical enterprise.
       const related = db.prepare(`SELECT * FROM enterprise_requests WHERE id<>? AND
         (enterprise_id=? OR credit_code=? OR (name=? AND credit_code=''))`).all(id, entityId, code, name);
-      for (const row of related) if (row.status !== 'review' || row.enterprise_id === entityId) link(row.id, entity(entityId), source, actor);
+      for (const row of related) {
+        // An original code retained for evidence must not move a name-matched alias to another company.
+        if (row.enterprise_id && row.enterprise_id !== entityId) continue;
+        if (row.status !== 'review' || row.enterprise_id === entityId) link(row.id, entity(entityId), source, actor);
+      }
     });
   }
   async function providerQuery(keyword, fresh = false) {
@@ -222,12 +247,23 @@ export function createEnterpriseStore(db, { provider, configured = false, audit,
   }
   async function performQuery(id, user, strategy = 'name-first') {
     let row = get(id);
+    if (row && strategy === 'name-first') { recoverNameReview(row, user.username); row = get(id); }
     if (!row || row.status === 'review') return;
-    if (cached(row, user.username, strategy) && get(id).status !== 'partial') { count('libraryHits'); return; }
+    let resetIdentity = false;
+    const linked = row.enterprise_id && entity(row.enterprise_id);
+    if (strategy === 'code-first' && linked && linked.credit_code !== row.credit_code) {
+      // A request can be shared by two systems. A prior name match must never satisfy a code-first caller.
+      db.prepare("UPDATE enterprise_requests SET enterprise_id=NULL,status='pending',reason='' WHERE id=?").run(id);
+      history(id, user.username, 'code-first-policy', row, get(id)); row = get(id); resetIdentity = true;
+    }
+    const allowCachedCode = strategy === 'code-first' || !row.name || !configured || !settings().enabled;
+    const cacheHit = cached(row, user.username, strategy, allowCachedCode);
+    if (cacheHit && get(id).status !== 'partial') { count('libraryHits'); return; }
+    const nameCache = cacheHit && !allowCachedCode ? entity(get(id).enterprise_id) : null;
     row = get(id);
     const previous = db.prepare('SELECT * FROM enterprise_resolution_queries WHERE request_id=? AND strategy=?').get(id, strategy);
     const cooldown = previous?.status === 'not_found' ? 24 * 60 * 60_000 : previous?.status === 'error' ? 15 * 60_000 : 60_000;
-    if (previous && now() - previous.queried_at < cooldown) return;
+    if (!resetIdentity && previous && now() - previous.queried_at < cooldown) return;
     if (!settings().enabled || !configured) return;
     db.prepare('UPDATE enterprise_requests SET attempts=attempts+1,queried_at=? WHERE id=?').run(now(), id);
     db.prepare(`INSERT INTO enterprise_resolution_queries VALUES(?,?,'running',?)
@@ -238,16 +274,25 @@ export function createEnterpriseStore(db, { provider, configured = false, audit,
       let source = strategy === 'code-first' ? 'aliyun-code' : 'aliyun-name';
       let value = strategy === 'code-first' ? await providerQuery(row.credit_code) : row.name ? await providerQuery(row.name) : null;
       if (closed) return;
-      if (!value && strategy !== 'code-first' && row.credit_code) { value = await providerQuery(row.credit_code); source = 'aliyun-code'; }
+      if (source === 'aliyun-name' && value && value.name !== row.name && row.credit_code && value.creditCode !== row.credit_code) {
+        value = null; // A fuzzy provider hit is not an exact name hit; try the supplied code instead.
+      }
+      if (!value && strategy !== 'code-first' && row.credit_code && !nameCache) {
+        if (cached(get(id), user.username, 'code-first') && get(id).status !== 'partial') { count('libraryHits'); return; }
+        value = await providerQuery(row.credit_code); source = 'aliyun-code';
+      }
       if (closed) return;
       // An administrator may have corrected this record while the provider was in flight.
-      if (get(id).status === 'review' || (cached(get(id), user.username, strategy) && get(id).status === 'success')) return;
+      if (get(id).status === 'review' || (cached(get(id), user.username, strategy, allowCachedCode) && get(id).status === 'success')) return;
+      if (nameCache && value && validCreditCode(nameCache.credit_code) && nameCache.credit_code !== value.creditCode) {
+        mark(id, 'review', '名称查询结果与企业库信用代码不一致，请人工核对', source, user.username); return;
+      }
       if (!value && get(id).enterprise_id) mark(id, 'partial', '企业库已有部分资料，云端暂未查到补充信息', source, user.username);
       else if (!value) mark(id, 'not_found', strategy === 'code-first' ? '原系统有效信用代码未查到企业；未按名称自动关联' : '名称及可用信用代码均未查到企业', source, user.username);
       else if (source === 'aliyun-name' && clean(value.name) !== row.name && (!row.credit_code || row.credit_code !== clean(value.creditCode).toUpperCase())) mark(id, 'review', '名称查询返回不同企业名称，请核对；未自动认定为同一家企业', source, user.username);
-      else save(id, value, source, user.username);
+      else save(id, value, source, user.username, false, source === 'aliyun-name' && value.name === row.name ? 'name' : 'code');
     } catch (error) {
-      if (!closed && get(id).status !== 'review' && !(cached(get(id), user.username, strategy) && get(id).status === 'success')) {
+      if (!closed && get(id).status !== 'review' && !(cached(get(id), user.username, strategy, allowCachedCode) && get(id).status === 'success')) {
         mark(id, get(id).enterprise_id ? 'partial' : error.status === 429 ? 'pending' : 'error', error.status ? error.message : '企业查询失败，请检查服务配置', 'aliyun', user.username);
       }
     } finally {
@@ -292,7 +337,7 @@ export function createEnterpriseStore(db, { provider, configured = false, audit,
     const work = (requestTails.get(id) ?? Promise.resolve()).catch(() => {}).then(async () => {
       if (strategy === 'revalidate') await revalidate(id, user);
       else await performQuery(id, user, strategy);
-      return result(id);
+      return result(id, strategy);
     });
     resolving.set(key, work); requestTails.set(id, work);
     try { return await work; } finally {
@@ -300,6 +345,10 @@ export function createEnterpriseStore(db, { provider, configured = false, audit,
       if (requestTails.get(id) === work) requestTails.delete(id);
     }
   }
+  // Reconcile only obsolete automatic code-conflict reviews, without any paid request or source-field rewrite.
+  transaction(() => {
+    for (const row of db.prepare("SELECT * FROM enterprise_requests WHERE status='review' AND source_system<>'oversize-transport'").all()) recoverNameReview(row, 'system:name-first-policy');
+  });
   return {
     register, result, settings,
     async resolve(inputs, source, actor) {

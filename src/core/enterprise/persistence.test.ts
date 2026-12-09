@@ -2,6 +2,22 @@ import { it, expect } from 'vitest';
 import { NodeSqliteDriver } from '../storage/database';
 import { SqliteLocalRepository } from '../storage/sqlite-repository';
 import { SqlitePlatformStore } from '../storage/platform-store';
+import { applyEnterpriseResult, enterpriseInput } from './service';
+
+it('persists name-confirmed standard code and legal person into the ledger and batch while retaining raw evidence',async()=>{
+  const driver=new NodeSqliteDriver(':memory:');
+  try {
+    const repository=new SqliteLocalRepository(driver);await repository.initialize();
+    const store=new SqlitePlatformStore(driver);await store.initialize();
+    await store.save({id:'named-task',type:'data-return',name:'名称匹配测试',status:'completed',progress:{current:1,total:1},createdAt:1});
+    const original={id:'named',qymc:'标准名称示例公司',xydm:'91440300987654321R',cardNumber:'91440300987654321R'};
+    const enriched=applyEnterpriseResult('government-info',original,enterpriseInput('government-info',original)!,{requestId:'named',status:'success',reason:'原代码留档',matchBasis:'name',enterprise:{id:'canonical',name:original.qymc,creditCode:'91440300123456789Q',legalPerson:'标准法人',source:'aliyun-name',updatedAt:1}});
+    await repository.upsert({systemId:'government-info',matterId:'matter',recordKey:'named',data:original,firstSeenAt:1,updatedAt:2});
+    await store.replaceTaskOutput('named-task','government-info','matter',[{recordKey:'named',data:original}]);
+    await store.applyEnterpriseEnrichment('government-info','matter','named',original,enriched);
+    for(const data of [(await repository.find('government-info','matter','named'))!.data,(await store.listTaskOutput('named-task')).rows[0].data])expect(data).toMatchObject({xydm:'91440300123456789Q',frdb:'标准法人',cardNumber:original.cardNumber,enterpriseEnrichment:{status:'success',matchBasis:'name',before:{xydm:original.xydm}}});
+  }finally{await driver.close()}
+});
 
 it('enterprise results backfill current and historical snapshots without overwriting concurrent edits or changing pagination order',async()=>{
   const driver=new NodeSqliteDriver(':memory:');

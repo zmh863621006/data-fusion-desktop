@@ -65,15 +65,17 @@ test('name success avoids code request; service errors never count as wrong name
   await f.run([errorId]); assert.equal(calls.length,2,'one-minute cooldown');
 });
 
-test('manual corrections propagate aliases; conflicting codes and ambiguous names require review', async t => {
+test('manual corrections propagate aliases; unique names outrank original codes while ambiguous names require review', async t => {
   const f=await fixture(t, async()=>null);
   const id=await f.add('原始公司',code);
   assert.equal((await f.api(`${f.base}/${id}`,{name:'标准公司',creditCode:code,legalPerson:'甲'},'PATCH')).status,200);
   const alias=await f.add('别名公司',code); assert.equal((await f.rows()).find(r=>r.id===alias).status,'success');
   await f.api(`${f.base}/${id}`,{name:'标准公司',creditCode:code,legalPerson:'乙'},'PATCH');
   assert.equal((await f.rows()).find(r=>r.id===alias).legal_person,'乙');
-  const conflict=await f.add('标准公司',otherCode); assert.equal((await f.rows()).find(r=>r.id===conflict).status,'review');
-  assert.equal((await f.api(`${f.base}/${conflict}`,{name:'标准公司',creditCode:code,legalPerson:'乙'},'PATCH')).status,400);
+  const conflict=await f.add('标准公司',otherCode); assert.equal((await f.rows()).find(r=>r.id===conflict).status,'success');
+  assert.equal((await f.rows()).find(r=>r.id===conflict).credit_code,otherCode);
+  assert.equal((await f.rows()).find(r=>r.id===conflict).standard_code,code);
+  assert.equal((await f.api(`${f.base}/${conflict}`,{name:'标准公司',creditCode:code,legalPerson:'乙'},'PATCH')).status,200);
   assert.equal((await f.api(`${f.base}/${id}`,{name:'标准公司',creditCode:'123',legalPerson:'乙'},'PATCH')).status,400);
   const two=await f.add('第二公司',otherCode);
   await f.api(`${f.base}/${two}`,{name:'标准公司',creditCode:otherCode,legalPerson:'丙'},'PATCH');
@@ -146,6 +148,122 @@ function storeFixture(t, provider) {
   return {db,store,options,advance:duration=>{clock+=duration;},resolve:(items,source='government-info')=>store.resolve(items,source,{username:'client:test-device'})};
 }
 
+test('unique cached company name wins a different input code without paying or rewriting the original code', async t => {
+  let paid=0;const f=storeFixture(t,async()=>{paid++;throw Error('provider must not run');});
+  f.db.prepare('INSERT INTO enterprises(id,name,credit_code,legal_person,source,updated_at) VALUES(?,?,?,?,?,?)').run('named','名称优先示例公司',code,'库内法人','manual',1);
+  const input={name:'名称优先示例公司',creditCode:otherCode};
+  const [value]=await f.resolve([input]);
+  assert.equal(value.status,'success');assert.equal(value.enterprise.creditCode,code);assert.equal(value.enterprise.legalPerson,'库内法人');assert.match(value.reason,/原始值已留档/);
+  assert.equal(value.matchBasis,'name');
+  const raw=f.db.prepare('SELECT * FROM enterprise_requests WHERE id=?').get(value.requestId);
+  assert.equal(raw.name,input.name);assert.equal(raw.credit_code,otherCode);assert.equal(raw.attempts,0);assert.equal(paid,0);
+  const events=f.db.prepare('SELECT after_json FROM enterprise_history WHERE request_id=?').all(value.requestId);
+  assert(events.some(row=>JSON.parse(row.after_json).matchedBy==='name'));
+  const histories=events.length;await f.resolve([input]);assert.equal(f.db.prepare('SELECT count(*) n FROM enterprise_history WHERE request_id=?').get(value.requestId).n,histories);
+});
+
+test('exact provider name is used even with a different valid supplied code, and does not request that code', async t => {
+  const calls=[];const f=storeFixture(t,async keyword=>{calls.push(keyword);return{name:'云端名称示例公司',creditCode:code,legalPerson:'云端法人'};});
+  const [value]=await f.resolve([{name:'云端名称示例公司',creditCode:otherCode}]);
+  assert.equal(value.status,'success');assert.equal(value.enterprise.creditCode,code);assert.deepEqual(calls,['云端名称示例公司']);
+  assert.equal(value.matchBasis,'name');
+  assert.equal(f.db.prepare('SELECT credit_code FROM enterprise_requests WHERE id=?').get(value.requestId).credit_code,otherCode);
+  await f.resolve([{name:'云端名称示例公司',creditCode:otherCode}]);assert.equal(calls.length,1);
+});
+
+test('a cached input code for another name cannot preempt a successful exact cloud-name query', async t => {
+  const calls=[];const f=storeFixture(t,async keyword=>{calls.push(keyword);return{name:'云端精确名称公司',creditCode:code,legalPerson:'名称法人'};});
+  f.db.prepare('INSERT INTO enterprises(id,name,credit_code,legal_person,source,updated_at) VALUES(?,?,?,?,?,?)').run('wrong-code','另一个库内公司',otherCode,'不能采用的法人','manual',1);
+  const [value]=await f.resolve([{name:'云端精确名称公司',creditCode:otherCode}]);
+  assert.equal(value.status,'success');assert.equal(value.enterprise.creditCode,code);assert.equal(value.enterprise.legalPerson,'名称法人');assert.deepEqual(calls,['云端精确名称公司']);
+});
+
+test('manual registration defers an unmatched name to name-first lookup when paid queries are available', async t => {
+  const calls=[];const f=await fixture(t,async keyword=>{calls.push(keyword);return{name:'登记名称示例公司',creditCode:code,legalPerson:'正确法人'};});
+  const other=await f.add('不同名称代码公司',otherCode);await f.api(`${f.base}/${other}`,{name:'不同名称代码公司',creditCode:otherCode,legalPerson:'其他法人'},'PATCH');
+  await f.api(`${f.base}/settings`,{enabled:true},'PATCH');
+  const id=await f.add('登记名称示例公司',otherCode);assert.equal((await f.rows()).find(row=>row.id===id).status,'pending');assert.deepEqual(calls,[]);
+  await f.run([id]);const row=(await f.rows()).find(row=>row.id===id);assert.equal(row.status,'success');assert.equal(row.standard_code,code);assert.equal(row.credit_code,otherCode);assert.deepEqual(calls,['登记名称示例公司']);
+});
+
+test('a real cloud-name miss reuses the code cache, while a name error does not fall back', async t => {
+  const calls=[];const f=storeFixture(t,async keyword=>{calls.push(keyword);if(keyword==='名称服务异常公司')throw Error('private provider error');return null;});
+  f.db.prepare('INSERT INTO enterprises(id,name,credit_code,legal_person,source,updated_at) VALUES(?,?,?,?,?,?)').run('code-cache','代码命中公司',code,'代码法人','manual',1);
+  const [miss]=await f.resolve([{name:'名称未查到公司',creditCode:code}]);assert.equal(miss.status,'success');assert.equal(miss.enterprise.creditCode,code);assert.deepEqual(calls,['名称未查到公司']);
+  const [failed]=await f.resolve([{name:'名称服务异常公司',creditCode:code}]);assert.equal(failed.status,'error');assert.equal(failed.enterprise,null);assert.deepEqual(calls,['名称未查到公司','名称服务异常公司']);
+});
+
+test('a partial matching name keeps its identity when the provider misses instead of using a different input-code cache', async t => {
+  const calls=[];const f=storeFixture(t,async keyword=>{calls.push(keyword);return null;});
+  f.db.prepare('INSERT INTO enterprises(id,name,credit_code,legal_person,source,updated_at) VALUES(?,?,?,?,?,?)').run('partial-name-hit','部分名称命中公司',code,'','manual',1);
+  f.db.prepare('INSERT INTO enterprises(id,name,credit_code,legal_person,source,updated_at) VALUES(?,?,?,?,?,?)').run('other-code','不相干的代码公司',otherCode,'不能采用的法人','manual',1);
+  const [value]=await f.resolve([{name:'部分名称命中公司',creditCode:otherCode}]);assert.equal(value.status,'partial');assert.equal(value.enterprise.id,'partial-name-hit');assert.equal(value.enterprise.creditCode,code);assert.deepEqual(calls,['部分名称命中公司']);
+});
+
+test('a fuzzy cloud name hit falls back to the source code; a failed name request does not', async t => {
+  const calls=[];const f=storeFixture(t,async keyword=>{calls.push(keyword);return keyword===otherCode?{name:'代码确认的公司',creditCode:otherCode,legalPerson:'代码法人'}:{name:'另外一家示例公司',creditCode:code,legalPerson:'不能按名称采用的法人'};});
+  const [value]=await f.resolve([{name:'未精确匹配公司',creditCode:otherCode}]);
+  assert.equal(value.status,'success');assert.equal(value.enterprise.creditCode,otherCode);assert.equal(value.enterprise.legalPerson,'代码法人');assert.deepEqual(calls,['未精确匹配公司',otherCode]);
+});
+
+test('name-first accepts a matching company despite different explicit and applicant codes and retains both as evidence', async t => {
+  const calls=[];const f=storeFixture(t,async keyword=>{calls.push(keyword);return{name:keyword,creditCode:code,legalPerson:'名称法人'};});
+  const [value]=await f.resolve([{name:'双代码示例公司',creditCode:otherCode,applicantCode:code}]);
+  assert.equal(value.status,'success');assert.equal(value.enterprise.creditCode,code);assert.deepEqual(calls,['双代码示例公司']);
+  const original=f.db.prepare("SELECT after_json FROM enterprise_history WHERE request_id=? AND source='input-name-first'").get(value.requestId);
+  assert.deepEqual(JSON.parse(original.after_json).input,{creditCode:otherCode,applicantCode:code});
+});
+
+test('old automatic code reviews recover by unique name at startup without spending and without changing protected reviews', t => {
+  let paid=0;const f=storeFixture(t,async()=>{paid++;return null;});
+  f.db.prepare('INSERT INTO enterprises(id,name,credit_code,legal_person,source,updated_at) VALUES(?,?,?,?,?,?)').run('known','迁移示例公司',code,'既有法人','manual',123);
+  const make=(name,source,reason,historySource,rawCode=otherCode)=>{
+    const id=f.store.register({name,creditCode:rawCode},source,true).requestId;
+    f.db.prepare("UPDATE enterprise_requests SET status='review',enterprise_id=NULL,reason=? WHERE id=?").run(reason,id);
+    f.db.prepare('INSERT INTO enterprise_history VALUES(?,?,?,?,?,?,?)').run('fixture-'+id,id,'fixture',historySource,'{}',JSON.stringify({status:'review',reason}),1);
+    return id;
+  };
+  const reason='企业名称匹配，但信用代码冲突，需人工核对';
+  const recovered=make('迁移示例公司','government-info',reason,'cache');
+  const codeOnly=make('迁移示例公司','oversize-transport','查询返回代码与原始有效信用代码冲突','aliyun-code',credit('91440300111111111'));
+  const manual=make('人工保护示例公司','government-info',reason,'manual');
+  const unknown=make('其他保护示例公司','government-info','人工待核对','cache');
+  const missed=make('未命中迁移公司','government-info','查询返回代码与原始有效信用代码冲突','aliyun-name');
+  const canonicalBefore=JSON.stringify(f.db.prepare('SELECT * FROM enterprises').all());
+  f.store.close();const upgraded=createEnterpriseStore(f.db,f.options);
+  const row=f.db.prepare('SELECT * FROM enterprise_requests WHERE id=?').get(recovered);assert.equal(row.status,'success');assert.equal(row.enterprise_id,'known');assert.equal(row.credit_code,otherCode);
+  for(const id of [codeOnly,manual,unknown])assert.equal(f.db.prepare('SELECT status FROM enterprise_requests WHERE id=?').get(id).status,'review');
+  assert.equal(f.db.prepare('SELECT status FROM enterprise_requests WHERE id=?').get(missed).status,'pending');
+  assert.equal(JSON.stringify(f.db.prepare('SELECT * FROM enterprises').all()),canonicalBefore);assert.equal(paid,0);
+  const before=JSON.stringify(f.db.prepare('SELECT * FROM enterprise_history ORDER BY rowid').all());upgraded.close();
+  const repeated=createEnterpriseStore(f.db,f.options);assert.equal(JSON.stringify(f.db.prepare('SELECT * FROM enterprise_history ORDER BY rowid').all()),before);repeated.close();
+});
+
+test('a later code-first caller cannot receive a prior name-first match for another code', async t => {
+  const calls=[];const f=storeFixture(t,async keyword=>{calls.push(keyword);return null;});
+  f.db.prepare('INSERT INTO enterprises(id,name,credit_code,legal_person,source,updated_at) VALUES(?,?,?,?,?,?)').run('name-result','跨策略名称公司',code,'名称法人','manual',1);
+  const input={name:'跨策略名称公司',creditCode:otherCode};
+  const [named]=await f.resolve([input]);assert.equal(named.enterprise.creditCode,code);
+  const [coded]=await f.resolve([input],'oversize-transport');assert.equal(coded.status,'not_found');assert.equal(coded.enterprise,null);assert.deepEqual(calls,[otherCode]);
+  const [namedAgain]=await f.resolve([input]);assert.equal(namedAgain.status,'success');assert.equal(namedAgain.enterprise.creditCode,code);
+  const [codedAgain]=await f.resolve([input],'oversize-transport');assert.equal(codedAgain.enterprise,null);assert.equal(codedAgain.status,'not_found');assert.deepEqual(calls,[otherCode]);
+});
+
+test('a partial name cache fills the legal person by name despite a different supplied code', async t => {
+  const calls=[];const f=storeFixture(t,async keyword=>{calls.push(keyword);return{name:'名称缺法人公司',creditCode:code,legalPerson:'补齐法人'};});
+  f.db.prepare('INSERT INTO enterprises(id,name,credit_code,legal_person,source,updated_at) VALUES(?,?,?,?,?,?)').run('partial-name','名称缺法人公司',code,'','legacy',1);
+  const [value]=await f.resolve([{name:'名称缺法人公司',creditCode:otherCode}]);
+  assert.equal(value.status,'success');assert.equal(value.enterprise.id,'partial-name');assert.equal(value.enterprise.creditCode,code);assert.equal(value.enterprise.legalPerson,'补齐法人');assert.deepEqual(calls,['名称缺法人公司']);
+});
+
+test('code-based canonical updates do not steal an alias linked by name to another enterprise', async t => {
+  const f=await fixture(t,async()=>null);
+  const first=await f.add('名称保持公司',code);await f.api(`${f.base}/${first}`,{name:'名称保持公司',creditCode:code,legalPerson:'名称法人'},'PATCH');
+  const named=await f.add('名称保持公司',otherCode);
+  const second=await f.add('另一代码公司',otherCode);await f.api(`${f.base}/${second}`,{name:'另一代码公司',creditCode:otherCode,legalPerson:'代码法人'},'PATCH');
+  const row=(await f.rows()).find(r=>r.id===named);assert.equal(row.standard_code,code);assert.equal(row.legal_person,'名称法人');assert.equal(row.credit_code,otherCode);
+});
+
 test('cached missing legal person or code is completed, persisted and then reused without a provider call', async t => {
   const calls=[];const f=storeFixture(t,async keyword=>{calls.push(keyword);return{name:'部分公司',creditCode:code,legalPerson:'补全法人'};});
   f.db.prepare('INSERT INTO enterprises(id,name,credit_code,legal_person,source,updated_at) VALUES(?,?,?,?,?,?)').run('partial','部分公司',code,'','legacy',1);
@@ -197,6 +315,7 @@ test('oversize exact credit-code cache ignores conflicting names and ambiguous a
   f.db.prepare('INSERT INTO enterprises(id,name,credit_code,legal_person,source,updated_at) VALUES(?,?,?,?,?,?)').run('different','同名运输公司',otherCode,'另一法人','manual',1);
   const resolved=await f.resolve([{name:'同名运输公司',creditCode:code},{name:'过期错字名称',creditCode:code}],'oversize-transport');
   assert.ok(resolved.every(value=>value.status==='success' && value.enterprise.id==='correct' && value.enterprise.legalPerson==='正确法人'));
+  assert(resolved.every(value=>value.matchBasis==='code'));
   assert.equal(calls.length,0);
   const ordinary=await f.resolve([{name:'同名运输公司',creditCode:otherCode}],'online-car-permit');
   assert.equal(ordinary[0].status,'review','other systems keep their existing name ambiguity rule');

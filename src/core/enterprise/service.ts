@@ -6,11 +6,11 @@ import { isDelegatedConstructionWaste, resolvedConstructionWasteContractor } fro
 
 interface EnterpriseInput { name: string; creditCode: string; applicantCode: string }
 export interface EnterpriseResult {
-  requestId: string; status: string; reason: string;
+  requestId: string; status: string; reason: string; matchBasis?: 'name' | 'code';
   enterprise: { id: string; name: string; creditCode: string; legalPerson: string; source: string; updatedAt: number } | null;
 }
 interface Evidence {
-  requestId: string; status: string; reason: string; input: EnterpriseInput;
+  requestId: string; status: string; reason: string; input: EnterpriseInput; matchBasis?: 'name' | 'code';
   enterprise?: EnterpriseResult['enterprise']; before: Record<string, unknown>; applied: Record<string, unknown>;
   identity?: Record<string, string>;
 }
@@ -66,7 +66,10 @@ export function applyEnterpriseResult(systemId: string, row: Record<string, unkn
   let status = result.status, reason = result.reason;
   if (value && ['success', 'partial'].includes(status)) {
     const currentCodes = [...creditKeys.map(key => code(row[key])), input.applicantCode].filter(Boolean);
-    if (!code(value.creditCode) || currentCodes.some(currentCode => currentCode !== value.creditCode)) { status = 'review'; reason = '业务信用代码与企业库冲突或返回代码无效，未回填'; }
+    const manualCodeEdit = creditKeys.some(key => oldEvidence && key in oldEvidence.applied && row[key] !== oldEvidence.applied[key]);
+    const matchedName = systemId !== 'oversize-transport' && result.matchBasis === 'name' && input.name
+      && value.name === input.name && !manualCodeEdit && nameKeys.every(key => !text(row[key]) || text(row[key]) === input.name);
+    if (!code(value.creditCode) || !matchedName && currentCodes.some(currentCode => currentCode !== value.creditCode)) { status = 'review'; reason = '业务信用代码与企业库冲突或返回代码无效，未回填'; }
     else {
       const fields: [string, string][] = [...nameKeys.map(key => [key, value.name] as [string, string]),
         ...creditKeys.map(key => [key, value.creditCode] as [string, string]), ...legalKeys.map(key => [key, value.legalPerson] as [string, string])];
@@ -75,7 +78,9 @@ export function applyEnterpriseResult(systemId: string, row: Record<string, unkn
         const managed = previous && key in previous.applied && old === previous.applied[key];
         // Canonical name is allowed after server identity verification; manual nonempty business fields are preserved.
         const replaceName = government && nameKeys.includes(key) && text(old) === input.name;
-        if (field && (!text(old) || managed || replaceName)) {
+        const replaceSourceCode = matchedName && creditKeys.includes(key)
+          && (!code(old) || code(old) === input.creditCode || code(old) === input.applicantCode);
+        if (field && (!text(old) || managed || replaceName || replaceSourceCode)) {
           if (!(key in before)) before[key] = old ?? '';
           next[key] = field; applied[key] = field;
         } else if (field && text(old) && text(old) !== field) {
@@ -88,7 +93,7 @@ export function applyEnterpriseResult(systemId: string, row: Record<string, unkn
     next.xkXdrLb = text(next.xkXdrShxym).startsWith('92') ? '个体工商户' : '法人及非法人组织';
   }
   const identity = Object.fromEntries([...nameKeys, ...creditKeys, ...(government ? ['cardNumber', 'applyer'] : [])].map(key=>[key,text(next[key])]));
-  next.enterpriseEnrichment = { requestId: result.requestId, status, reason, input, enterprise: value ?? previous?.enterprise ?? null, before, applied, identity } satisfies Evidence;
+  next.enterpriseEnrichment = { requestId: result.requestId, status, reason, input, ...(result.matchBasis ? { matchBasis: result.matchBasis } : {}), enterprise: value ?? previous?.enterprise ?? null, before, applied, identity } satisfies Evidence;
   if (government) next.fillStatus = calculateFillStatus(next as GovernmentReturnRecord);
   return government ? applyFixedDrainagePermitContent(next) : next;
 }
@@ -99,15 +104,16 @@ export function mergeEnterpriseRecord(systemId: string, incoming: Record<string,
   if (!old || !input || JSON.stringify(old.input) !== JSON.stringify(input)) return incoming;
   let next = incoming;
   if (!current && old.enterprise && (['success','partial'].includes(old.status) || Object.keys(old.applied).length > 0)) {
-    next = applyEnterpriseResult(systemId, incoming, input, { requestId: old.requestId, status: old.enterprise.legalPerson ? 'success' : 'partial', reason: old.reason, enterprise: old.enterprise });
+    next = applyEnterpriseResult(systemId, incoming, input, { requestId: old.requestId, status: old.enterprise.legalPerson ? 'success' : 'partial', reason: old.reason, matchBasis: old.matchBasis, enterprise: old.enterprise });
   }
   const government = systemId === 'government-info';
   // Preserve a subsequent manual edit, even if a fresh cache result arrived with the new source record.
-  for (const legalKey of identityKeys(systemId)[2]) {
-    if (legalKey in old.applied && text(previous[legalKey]) && previous[legalKey] !== old.applied[legalKey]) {
-      next = { ...next, [legalKey]: previous[legalKey] };
+  const [names, credits, legals] = identityKeys(systemId);
+  for (const key of [...names, ...credits, ...legals]) {
+    if (key in old.applied && text(previous[key]) && previous[key] !== old.applied[key]) {
+      next = { ...next, [key]: previous[key] };
       const updated = evidence(next);
-      if (updated) next.enterpriseEnrichment = { ...updated, status: 'review', reason: '保留已人工修改的法人字段，请核对' };
+      if (updated) next.enterpriseEnrichment = { ...updated, status: 'review', reason: legals.includes(key) ? '保留已人工修改的法人字段，请核对' : '保留已人工修改的企业字段，请核对' };
     }
   }
   if (government && next !== incoming) next.fillStatus = calculateFillStatus(next as GovernmentReturnRecord);
