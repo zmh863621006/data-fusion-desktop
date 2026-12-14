@@ -6,6 +6,8 @@ import { EQUIPMENT_SYSTEM_ID, USE_REGISTRATION } from '../../plugins/guangdong-s
 
 const SHEET = 'xl/worksheets/sheet1.xml';
 const FIRST_DATA_ROW = 5;
+const DATA_COLUMNS = [...'ABCDEFGHIJKLMNOPQRSTUVWX'];
+const ROW_PATTERN = /<row\b([^>]*\br="(\d+)"[^>]*)>([\s\S]*?)<\/row>/g;
 
 function text(value: unknown): string {
   return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
@@ -46,20 +48,31 @@ function rowCells(row: string): Map<string, string> {
   }));
 }
 
-function fillJudicialRow(attributes: string, cells: Map<string, string>, fallback: Map<string, string>,
-  record: StoredRecord, rowNumber: number): string {
-  const values = judicialValues(record, rowNumber - FIRST_DATA_ROW);
-  const columns = [...new Set([...cells.keys(), ...Object.keys(values)])].sort();
-  const content = columns.map(column => {
-    const source = cells.get(column) ?? fallback.get(column);
+// The recovered template omits blank G/X cells on early rows and changes styles
+// further down. Positional importers need the same physical A–X cells on every row.
+function dataRowFormat(sheet: string) {
+  for (const [, attributes, number, content] of sheet.matchAll(ROW_PATTERN)) {
+    if (Number(number) < FIRST_DATA_ROW) continue;
+    const cells = rowCells(content);
+    if (DATA_COLUMNS.every(column => cells.has(column))) {
+      return { attributes: attributes.replace(/\bspans="[^"]*"/, 'spans="1:24"'), cells };
+    }
+  }
+  throw new Error('归集司法公示模板缺少完整的 24 列数据行');
+}
+
+function fillJudicialRow(format: ReturnType<typeof dataRowFormat>, rowNumber: number, record?: StoredRecord): string {
+  const values = record && judicialValues(record, rowNumber - FIRST_DATA_ROW);
+  const content = DATA_COLUMNS.map(column => {
+    const source = format.cells.get(column)!;
     const reference = 'r="' + column + rowNumber + '"';
-    const cell = source ? source.replace(/\br="[A-Z]+\d+"/, reference) : ' ' + reference;
-    const value = values[column];
+    const cell = source.replace(/\br="[A-Z]+\d+"/, reference);
+    const value = values?.[column];
     if (typeof value === 'number') return '<c' + cell + ' t="n"><v>' + value + '</v></c>';
     if (!value) return '<c' + cell + '/>';
     return '<c' + cell + ' t="inlineStr"><is><t xml:space="preserve">' + xmlText(value) + '</t></is></c>';
   }).join('');
-  return '<row' + attributes.replace(/\br="\d+"/, 'r="' + rowNumber + '"') + '>' + content + '</row>';
+  return '<row' + format.attributes.replace(/\br="\d+"/, 'r="' + rowNumber + '"') + '>' + content + '</row>';
 }
 
 /** Mirrors collection-system AdministrativeLicenseController.exportExpert. */
@@ -68,20 +81,18 @@ export async function createCollectionJudicialWorkbook(records: readonly StoredR
   // shared string and file metadata cleared before bundling.
   const workbook = await JSZip.loadAsync(Buffer.from(descriptor.base64, 'base64'));
   const sheet = await workbook.file(SHEET)!.async('string');
-  const templateRow = /<row\b([^>]*\br="5"[^>]*)>([\s\S]*?)<\/row>/.exec(sheet);
-  if (!templateRow) throw new Error('归集司法公示模板缺少数据行');
-  const fallback = rowCells(templateRow[2]);
+  const format = dataRowFormat(sheet);
   let lastRow = 0;
-  let xml = sheet.replace(/<row\b([^>]*\br="(\d+)"[^>]*)>([\s\S]*?)<\/row>/g, (row, attributes: string, number: string, content: string) => {
+  let xml = sheet.replace(ROW_PATTERN, (row, _attributes: string, number: string) => {
     const rowNumber = Number(number);
+    if (rowNumber < FIRST_DATA_ROW) return row;
     lastRow = rowNumber;
-    const record = records[rowNumber - FIRST_DATA_ROW];
-    return record ? fillJudicialRow(attributes, rowCells(content), fallback, record, rowNumber) : row;
+    return fillJudicialRow(format, rowNumber, records[rowNumber - FIRST_DATA_ROW]);
   });
   const requiredRows = records.length + FIRST_DATA_ROW - 1;
   if (requiredRows > lastRow) {
     const extraRows = records.slice(lastRow - FIRST_DATA_ROW + 1)
-      .map((record, index) => fillJudicialRow(templateRow[1], fallback, fallback, record, lastRow + index + 1));
+      .map((record, index) => fillJudicialRow(format, lastRow + index + 1, record));
     xml = xml.replace('</sheetData>', () => extraRows.join('') + '</sheetData>')
       .replace(/(<dimension ref="A1:X)\d+(")/, (_, start, end) => start + requiredRows + end);
   }

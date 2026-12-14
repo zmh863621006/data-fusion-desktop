@@ -87,6 +87,14 @@ it('uses collection rules for both food/drug matters without turning empty judic
     .toMatchObject({ rowCount: 2, warningCount: 0, missingRequiredCount: 0 });
   expect(confirm).not.toHaveBeenCalled();
   const judicial = await read(judicialPath);
+  const zip = await JSZip.loadAsync(await readFile(judicialPath));
+  const $ = load(await zip.file(sheetPath)!.async('string'), { xml: true });
+  const deviceCells = $('row[r="6"]').children('c');
+  expect(deviceCells).toHaveLength(24);
+  expect(deviceCells.eq(3).text()).toBe(license.xkXdrShxym);
+  expect(deviceCells.eq(12).text()).toBe(FOOD_DRUG_LICENSES[1].name);
+  expect(deviceCells.eq(23).attr('r')).toBe('X6');
+  expect($('row[r="7"]').find('v, is, f')).toHaveLength(0);
   expect(judicial.getCell('M6').value).toBe(FOOD_DRUG_LICENSES[1].name);
   expect(judicial.getCell('P6').value).toBe('核准');
   expect(judicial.getCell('R6').value).toBe(license.xkNr);
@@ -98,6 +106,34 @@ it('uses collection rules for both food/drug matters without turning empty judic
     .rejects.toThrow('仅支持政务');
   await expect(service.export(join(directory, '错误模板.xlsx'), 'xlsx', [record('government-info', 'example', {})],
     undefined, undefined, 'collection-disclosure')).rejects.toThrow('仅支持特种设备');
+});
+
+it('keeps personnel identities in physical columns H and I across template gaps and appended rows', async () => {
+  const input = record(EQUIPMENT_SYSTEM_ID, PERSONNEL_ASSESSMENT.id, {
+    ...license, xkXdrLb: '自然人', xkXdrShxym: '', xkXdrZjlx: '身份证', xkXdrZjhm: '01234567890123456X',
+    ajmc: '特种设备作业人员考核', xkXkbh: '', xkCljg: '予以许可', xkZqly: '依职权',
+  });
+  const output = await JSZip.loadAsync(await createCollectionJudicialWorkbook(Array(585).fill(input)));
+  const $ = load(await output.file(sheetPath)!.async('string'), { xml: true });
+  const rows = $('sheetData > row').slice(4);
+  expect(rows).toHaveLength(585);
+  const styles = rows.first().children('c').toArray().map(cell => $(cell).attr('s'));
+  rows.each((index, row) => {
+    const cells = $(row).children('c');
+    const number = index + 5;
+    // Some importers iterate physical cells without interpreting Excel coordinates.
+    expect(cells.toArray().map(cell => $(cell).attr('r'))).toEqual(
+      Array.from('ABCDEFGHIJKLMNOPQRSTUVWX', column => column + number));
+    expect($(row).attr('spans')).toBe('1:24');
+    expect(cells.toArray().map(cell => $(cell).attr('s'))).toEqual(styles);
+    expect(cells.eq(0).find('v').text()).toBe(String(index + 1));
+    expect(cells.eq(6).children()).toHaveLength(0);
+    expect(cells.eq(7).text()).toBe('居民身份证');
+    expect(cells.eq(8).text()).toBe(input.data.xkXdrZjhm);
+    expect(cells.eq(11).text()).toBe(license.xkWsh);
+    expect(cells.eq(21).text()).toBe(license.xkLydw);
+    expect(cells.eq(23).children()).toHaveLength(0);
+  });
 });
 
 it('extends the original 584 preformatted data rows for a larger collection export', async () => {
